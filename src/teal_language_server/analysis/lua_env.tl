@@ -14,6 +14,10 @@ end
 function lua_env.find_lua_bin(workspace_root: string): string
    local bin_name = util.get_platform() == "windows" and "lua.exe" or "lua"
 
+   local configured = arg and arg[-1]
+   if configured and configured:lower():match("[/\\]lua%.exe$") then
+      return configured
+   end
    local req = uv.fs_scandir(workspace_root)
    if req then
       while true do
@@ -50,6 +54,10 @@ function lua_env.discover_paths(lua_bin: string): string, string
          [[ -e 'pcall(require,"luarocks.loader"); io.write(package.path.."\n"..package.cpath)']]
    end
 
+   -- cmd /c removes one pair of quotes when executing a quoted program.
+   if is_windows then
+      cmd = '"' .. cmd .. '"'
+   end
    logger:debug("Running lua path discovery: %s", cmd)
 
    local handle = io.popen(cmd)

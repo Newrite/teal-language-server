@@ -1,4 +1,4 @@
-local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local pairs = _tl_compat and _tl_compat.pairs or pairs; local string = _tl_compat and _tl_compat.string or string
+local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local math = _tl_compat and _tl_compat.math or math; local pairs = _tl_compat and _tl_compat.pairs or pairs; local string = _tl_compat and _tl_compat.string or string
 local asserts = require("teal_language_server.util.asserts")
 local util = require("teal_language_server.util.util")
 
@@ -76,11 +76,17 @@ function Uri.parse(text)
       parsed.path = ""
    end
 
+   if parsed.scheme == "file" and parsed.path then
+      parsed.path = parsed.path:gsub("%%(%x%x)", function(hex)
+         return string.char(math.floor(tonumber(hex, 16)))
+      end)
+   end
+
 
 
 
    if util.get_platform() == "windows" and
-      util.string_starts_with(parsed.path, "/") and
+      parsed.path and util.string_starts_with(parsed.path, "/") and
       parsed.path:match("^/[A-Za-z]:[/\\]") then
       parsed.path = parsed.path:sub(2)
    end
@@ -116,6 +122,14 @@ end
 
 function Uri.tostring(u)
    local path = u.path or ""
+   if u.scheme == "file" then
+      if util.get_platform() == "windows" then
+         path = path:gsub("\\", "/")
+      end
+      path = path:gsub("[^%w%-%._~/:]", function(byte)
+         return string.format("%%%02X", string.byte(byte))
+      end)
+   end
 
 
 

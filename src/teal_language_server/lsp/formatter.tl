@@ -51,6 +51,9 @@ end
 
 function lsp_formatter.create_function_string(type_string: string, arg_names: {string}, tk?: string): string
    local _, _, types, args, returns = type_string:find("^function(.-)(%b())(.-)$") as (integer, integer, string, string, string)
+   if args == "()" then
+      return (tk or "function") .. types .. args .. returns
+   end
    local output: {string} = {}
    if tk then output[1] = tk else output[1] = "function" end
    output[2] = types
@@ -88,12 +91,23 @@ function lsp_formatter.show_type(node_info: Document.NodeInfo, type_info: tl.Typ
    -- which would crash the concatenations below; fall back to the source text.
    local safe_str <const> = type_info.str or node_info.source
 
+   local label = node_info.source
+   -- Keep the module or receiver on a declared method and simple field calls.
+   -- Do not copy arbitrary expressions (e.g. chained calls) into the signature.
+   local parent = node_info.parent_type
+   if parent == "function_name" or parent == "index" or parent == "method_index" then
+      local qualified = node_info.parent_source
+      if qualified:match("^[%a_][%w_%.:]*[%.:]" .. label .. "$") then
+         label = qualified
+      end
+   end
+
    if type_info.t == tl.typecodes.FUNCTION then
       local args = doc:get_function_args_string(type_info)
       if args ~= nil then
-         sb:add("function " .. lsp_formatter.create_function_string(safe_str, args, node_info.source))
+         sb:add("function " .. lsp_formatter.create_function_string(safe_str, args, label))
       else
-         sb:add(node_info.source .. ": " .. safe_str)
+         sb:add(label .. ": " .. safe_str)
       end
 
    elseif type_info.t == tl.typecodes.POLY then
@@ -102,9 +116,9 @@ function lsp_formatter.show_type(node_info: Document.NodeInfo, type_info: tl.Typ
          if func_info and func_info.str then
             local args = doc:get_function_args_string(func_info)
             if args ~= nil then
-               sb:add("function " .. lsp_formatter.create_function_string(func_info.str, args, node_info.source))
+               sb:add("function " .. lsp_formatter.create_function_string(func_info.str, args, label))
             else
-               local replaced_function = func_info.str:gsub("^function", node_info.source)
+               local replaced_function = func_info.str:gsub("^function", label)
                sb:add(replaced_function)
             end
             if i < #type_info.types then

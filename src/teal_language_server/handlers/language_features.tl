@@ -604,6 +604,21 @@ function LanguageFeatureHandlers:_on_hover(params: lsp.Method.Params, id: intege
       ["end"] = doc:byte_to_lsp_position(node_info.end_line, node_info.end_col),
    }
 
+   -- tl's by_pos indexes field access but can omit the declaration key.
+   -- Prefer the written type here, even when a local shadows the field name.
+   if node_info.field_declaration then
+      local text = "```teal\n" .. node_info.field_declaration .. "\n```"
+      local comment = semantic.doc_comment(doc:get_tokens(), node_info.start_line + 1)
+      if comment then
+         text = text .. "\n\n" .. comment
+      end
+      self._lsp_reader_writer:send_rpc(id, {
+         contents = { kind = "markdown", value = text },
+         range = node_range,
+      })
+      return
+   end
+
    local tks: {string} = {}
    local quick_type_info: tl.TypeInfo
    if node_info.type == "identifier" then
@@ -633,11 +648,7 @@ function LanguageFeatureHandlers:_on_hover(params: lsp.Method.Params, id: intege
    local type_info = quick_type_info or doc:type_information_for_tokens(tks, pos.line, pos.character)
 
    if not type_info then
-      logger:warning("Also failed to find type info based on token")
-      self._lsp_reader_writer:send_rpc(id, {
-         contents = { node_info.source .. ":", " No type_info found " },
-         range = node_range,
-      })
+      self._lsp_reader_writer:send_rpc(id, nil)
       return
    end
 

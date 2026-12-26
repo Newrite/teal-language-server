@@ -55,6 +55,8 @@ local record Document
       source: string
       parent_type: string
       parent_source: string
+      -- Only on the name in a record/interface field declaration.
+      field_declaration: string
       preceded_by: string
       self_type: string
       -- the (1-indexed) position to look this request's type up in by_pos:
@@ -894,6 +896,14 @@ function Document:_tree_sitter_token(y: integer, x: integer): Document.NodeInfo
       -- so look there; a plain variable resolves at its own position.
       elseif node:type() == "identifier" then
          local prev = node:prev_sibling()
+         if parent_node:type() == "field" then
+            local key = parent_node:child_by_field_name("key")
+            local annotation = parent_node:child_by_field_name("type")
+            if key and annotation and key:start_point().row == node_start.row
+               and key:start_point().column == node_start.column then
+               out.field_declaration = parent_node:source()
+            end
+         end
          local key_node = (prev and (prev:type() == "." or prev:type() == ":")) and prev or node
          local sp = key_node:start_point()
          out.bypos_y = sp.row + 1

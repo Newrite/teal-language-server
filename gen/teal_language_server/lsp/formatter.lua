@@ -51,6 +51,9 @@ end
 
 function lsp_formatter.create_function_string(type_string, arg_names, tk)
    local _, _, types, args, returns = type_string:find("^function(.-)(%b())(.-)$")
+   if args == "()" then
+      return (tk or "function") .. types .. args .. returns
+   end
    local output = {}
    if tk then output[1] = tk else output[1] = "function" end
    output[2] = types
@@ -88,12 +91,23 @@ function lsp_formatter.show_type(node_info, type_info, doc)
 
    local safe_str = type_info.str or node_info.source
 
+   local label = node_info.source
+
+
+   local parent = node_info.parent_type
+   if parent == "function_name" or parent == "index" or parent == "method_index" then
+      local qualified = node_info.parent_source
+      if qualified:match("^[%a_][%w_%.:]*[%.:]" .. label .. "$") then
+         label = qualified
+      end
+   end
+
    if type_info.t == tl.typecodes.FUNCTION then
       local args = doc:get_function_args_string(type_info)
       if args ~= nil then
-         table.insert(sb.strings, "function " .. lsp_formatter.create_function_string(safe_str, args, node_info.source))
+         table.insert(sb.strings, "function " .. lsp_formatter.create_function_string(safe_str, args, label))
       else
-         table.insert(sb.strings, node_info.source .. ": " .. safe_str)
+         table.insert(sb.strings, label .. ": " .. safe_str)
       end
 
    elseif type_info.t == tl.typecodes.POLY then
@@ -102,9 +116,9 @@ function lsp_formatter.show_type(node_info, type_info, doc)
          if func_info and func_info.str then
             local args = doc:get_function_args_string(func_info)
             if args ~= nil then
-               table.insert(sb.strings, "function " .. lsp_formatter.create_function_string(func_info.str, args, node_info.source))
+               table.insert(sb.strings, "function " .. lsp_formatter.create_function_string(func_info.str, args, label))
             else
-               local replaced_function = func_info.str:gsub("^function", node_info.source)
+               local replaced_function = func_info.str:gsub("^function", label)
                table.insert(sb.strings, replaced_function)
             end
             if i < #type_info.types then

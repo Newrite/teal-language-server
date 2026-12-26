@@ -76,11 +76,17 @@ function Uri.parse(text: string): Uri
       parsed.path = ""
    end
 
+   if parsed.scheme == "file" and parsed.path then
+      parsed.path = parsed.path:gsub("%%(%x%x)", function(hex: string): string
+         return string.char(math.floor(tonumber(hex, 16)))
+      end)
+   end
+
    -- On Windows, strip the leading '/' only from Windows-style drive paths
    -- (e.g. "/C:/foo" -> "C:/foo"). Paths like "/tmp/foo" are kept as-is so
    -- that they round-trip correctly through Uri.tostring.
    if util.get_platform() == "windows"
-      and util.string_starts_with(parsed.path, "/")
+      and parsed.path and util.string_starts_with(parsed.path, "/")
       and parsed.path:match("^/[A-Za-z]:[/\\]") then
       parsed.path = parsed.path:sub(2)
    end
@@ -116,6 +122,14 @@ end
 
 function Uri.tostring(u: Uri): string
    local path = u.path or ""
+   if u.scheme == "file" then
+      if util.get_platform() == "windows" then
+         path = path:gsub("\\", "/")
+      end
+      path = path:gsub("[^%w%-%._~/:]", function(byte: string): string
+         return string.format("%%%02X", string.byte(byte))
+      end)
+   end
    -- On Windows, Windows drive-letter paths (e.g. "C:/foo") have their
    -- leading '/' stripped by Uri.parse. Restore it so the URI round-trips:
    -- file:///C:/foo  ->  parse  ->  "C:/foo"  ->  tostring  ->  file:///C:/foo

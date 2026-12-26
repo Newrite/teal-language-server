@@ -66,7 +66,12 @@ tested.test("hover shows the documentation of locals, functions, fields and meth
         "print(p.x, p:len(), count)"))        -- 9
     client:wait_for_notification("textDocument/publishDiagnostics")
 
-    local text = hover_text(uri, 9, 8)
+    local text = hover_text(uri, 3, 3)
+    tested.assert({ given = "the declaration key x", should = "show the written field type", expected = true, actual = text:find("x: number", 1, true) ~= nil })
+    tested.assert({ given = "the declaration key x", should = "show its own comment", expected = true, actual = text:find("Horizontal position.", 1, true) ~= nil })
+    text = hover_text(uri, 6, 16)
+    tested.assert({ given = "the method declaration", should = "include the receiver", expected = true, actual = text:find("Point:len", 1, true) ~= nil })
+    text = hover_text(uri, 9, 8)
     tested.assert({ given = "hover on the field p.x", should = "show its comment", expected = true, actual = text:find("Horizontal position.", 1, true) ~= nil })
     tested.assert({ given = "hover on the field p.x", should = "still show its type", expected = true, actual = text:find("number", 1, true) ~= nil })
     text = hover_text(uri, 9, 13)

@@ -188,6 +188,7 @@ function ServerState:_validate_config(c:ServerState.TealProjectConfig)
       scripts = "{string:{string}}",
 
       gen_compat = { ["off"] = true, ["optional"] = true, ["required"] = true },
+      feat_arity = { ["on"] = true, ["off"] = true },
       gen_target = { ["5.1"] = true, ["5.3"] = true },
 
       disable_warnings = "{string}",
@@ -296,6 +297,11 @@ end
 -- Absolute form of a file name as recorded by tl (modules found through
 -- package.path are recorded relative to the project root, the server's cwd).
 function ServerState:absolute_path(path: string): string
+   -- tl resolves module paths through package.path using the host separator.
+   -- The same file in a document URI and the index always uses forward slashes.
+   if path and package.config:sub(1, 1) == "\\" then
+      path = path:gsub("\\", "/")
+   end
    if path == nil or path == "" or Path(path):is_absolute() then
       return path
    end

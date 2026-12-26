@@ -1,4 +1,4 @@
-local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local ipairs = _tl_compat and _tl_compat.ipairs or ipairs; local pairs = _tl_compat and _tl_compat.pairs or pairs; local pcall = _tl_compat and _tl_compat.pcall or pcall; local string = _tl_compat and _tl_compat.string or string; local table = _tl_compat and _tl_compat.table or table; local type = type; local _module_name = "server_state"
+local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local ipairs = _tl_compat and _tl_compat.ipairs or ipairs; local package = _tl_compat and _tl_compat.package or package; local pairs = _tl_compat and _tl_compat.pairs or pairs; local pcall = _tl_compat and _tl_compat.pcall or pcall; local string = _tl_compat and _tl_compat.string or string; local table = _tl_compat and _tl_compat.table or table; local type = type; local _module_name = "server_state"
 
 
 local asserts = require("teal_language_server.util.asserts")
@@ -188,6 +188,7 @@ function ServerState:_validate_config(c)
       scripts = "{string:{string}}",
 
       gen_compat = { ["off"] = true, ["optional"] = true, ["required"] = true },
+      feat_arity = { ["on"] = true, ["off"] = true },
       gen_target = { ["5.1"] = true, ["5.3"] = true },
 
       disable_warnings = "{string}",
@@ -296,6 +297,11 @@ end
 
 
 function ServerState:absolute_path(path)
+
+
+   if path and package.config:sub(1, 1) == "\\" then
+      path = path:gsub("\\", "/")
+   end
    if path == nil or path == "" or Path(path):is_absolute() then
       return path
    end
