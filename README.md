@@ -90,7 +90,7 @@ Note:
 
 ## Configuration
 
-The server reads `tlconfig.lua` from the workspace root: the same file `tl` and `cyan` use (`include_dir`, `source_dir`, `global_env_def`, `gen_target`, `disable_warnings`, `warning_error`, ...). Server-specific settings go in the `externals` table, which `tl` reserves for other tools:
+The server reads `tlconfig.lua` from the workspace root: the same file `tl` and `cyan` use (`include_dir`, `source_dir`, `global_env_def`, `gen_target`, `disable_warnings`, `warning_error`, ...). Cyan projects can keep their `dont_prune` list and named hooks such as `scripts.build.pre` in the same file. Each hook accepts a script path or an array of paths. The server validates these settings without running build hooks. Server-specific settings go in the `externals` table, which `tl` reserves for other tools:
 
 ```lua
 return {

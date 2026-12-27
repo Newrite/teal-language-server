@@ -23,7 +23,8 @@ local record ServerState
       global_env_def: string
       include_dir: {string}
       module_name: string
-      scripts: {string:{string}}
+      scripts: {string:{string:string | {string}}}
+      dont_prune: {string}
 
       gen_compat: tl.GenCompat
       gen_target: tl.GenTarget
@@ -129,50 +130,32 @@ function ServerState:_validate_config(c:ServerState.TealProjectConfig)
       end
    end
 
-   local function values<Key, Value>(t: {Key:Value}): function(): Value
-      local k, v: Key, Value
-      return function(): Value
-         k, v = next(t, k)
-         return v
+   local function string_list(value: any): boolean
+      if type(value) ~= "table" then return false end
+
+      local count, last = 0, 0
+      for key, entry in pairs(value as {any:any}) do
+         if not (key is integer) or key < 1 or type(entry) ~= "string" then return false end
+         count = count + 1
+         if key > last then last = key end
       end
+      return count == last
    end
 
-   local function get_types_in_array(val: {any}, typefn?: function(any): string): {string}
-      typefn = typefn or type
-      local set <const> = {}
-      for _, v in ipairs(val) do
-         set[typefn(v)] = true
+   -- Cyan maps commands to named hooks. The editor only validates paths.
+   local function scripts_error(scripts: any): string
+      if type(scripts) ~= "table" then return "Expected scripts to be a table" end
+      for command, hooks in pairs(scripts as {any:any}) do
+         if not (command is string) then return "Expected scripts to use command names" end
+         if type(hooks) ~= "table" then return "Expected scripts." .. command .. " to be a table" end
+         for hook, paths in pairs(hooks as {any:any}) do
+            if not (hook is string) then return "Expected scripts." .. command .. " to use hook names" end
+            if type(paths) ~= "string" and not string_list(paths) then
+               return "Expected scripts." .. command .. "." .. hook .. " to be a path or a list of paths"
+            end
+         end
       end
-      return sort_in_place(from(keys(set)))
-   end
-
-   local function get_array_type(val: any, default: string): string
-      if type(val) ~= "table" then
-         return type(val)
-      end
-      local ts <const> = get_types_in_array(val as {any})
-      if #ts == 0 then
-         ts[1] = default
-      end
-      return "{" .. table.concat(ts, "|") .. "}"
-   end
-
-   local function get_map_type(val: any, default_key: string, default_value?: string): string
-      if type(val) ~= "table" then
-         return type(val)
-      end
-
-      local key_types <const> = get_types_in_array(from(keys(val as {any:any})))
-      if #key_types == 0 then
-         key_types[1] = default_key
-      end
-
-      -- bias values towards array types, since we probably won't use nested maps
-      local val_types <const> = get_types_in_array(from(values(val as {any:any})), get_array_type as function(any): string)
-      if #val_types == 0 then
-         val_types[1] = default_value
-      end
-      return "{" .. table.concat(key_types, "|") .. ":" .. table.concat(val_types, "|") .. "}"
+      return nil
    end
 
    local valid_keys <const>: {string:string|{string:boolean}} = {
@@ -185,7 +168,7 @@ function ServerState:_validate_config(c:ServerState.TealProjectConfig)
 
       include_dir = "{string}",
       global_env_def = "string",
-      scripts = "{string:{string}}",
+      dont_prune = "{string}",
 
       gen_compat = { ["off"] = true, ["optional"] = true, ["required"] = true },
       feat_arity = { ["on"] = true, ["off"] = true },
@@ -199,7 +182,10 @@ function ServerState:_validate_config(c:ServerState.TealProjectConfig)
    local warnings <const>: {string} = {}
 
    for k, v in pairs(c as {string:any}) do
-      if k == "externals" then
+      if k == "scripts" then
+         local problem = scripts_error(v)
+         if problem then table.insert(errs, problem) end
+      elseif k == "externals" then
          if type(v) ~= "table" then
             table.insert(errs, "Expected externals to be a table, got " .. type(v))
          end
@@ -212,14 +198,12 @@ function ServerState:_validate_config(c:ServerState.TealProjectConfig)
                local sorted_keys = sort_in_place(from(keys(valid)))
                table.insert(errs, "Invalid value for " .. k .. ", expected one of: " .. table.concat(sorted_keys, ", "))
             end
-         else
-            local vtype <const> = valid:find(":")
-               and get_map_type(v, valid:match("^{(.*):(.*)}$"))
-               or get_array_type(v, valid:match("^{(.*)}$"))
-
-            if vtype ~= valid then
-               table.insert(errs, string.format("Expected %s to be a %s, got %s", k, valid, vtype))
+         elseif valid == "{string}" then
+            if not string_list(v) then
+               table.insert(errs, "Expected " .. k .. " to be a list of strings")
             end
+         elseif type(v) ~= valid then
+            table.insert(errs, string.format("Expected %s to be a %s, got %s", k, valid, type(v)))
          end
       end
    end
@@ -240,7 +224,7 @@ function ServerState:_validate_config(c:ServerState.TealProjectConfig)
 
    local function verify_warnings(key: string)
       local arr <const> = (c as {string:{string}})[key]
-      if arr then
+      if string_list(arr) then
          for _, warning in ipairs(arr) do
             if not tl.warning_kinds[warning as tl.WarningKind] then
                table.insert(errs, string.format("Unknown warning in %s: %q", key, warning))
@@ -251,10 +235,11 @@ function ServerState:_validate_config(c:ServerState.TealProjectConfig)
    verify_warnings("disable_warnings")
    verify_warnings("warning_error")
 
-   asserts.that(#errs == 0, "Found {} errors and {} warnings in config:\n{}\n{}", #errs, #warnings, errs, warnings)
+   asserts.that(#errs == 0, "Found {} errors and {} warnings in config:\n{}\n{}", #errs, #warnings,
+      table.concat(errs, "\n"), table.concat(warnings, "\n"))
 
    if #warnings > 0 then
-      logger:warning("Found %d warnings in config:\n%s", #warnings, warnings)
+      logger:warning("Found %d warnings in config:\n%s", #warnings, table.concat(warnings, "\n"))
    end
 end
 

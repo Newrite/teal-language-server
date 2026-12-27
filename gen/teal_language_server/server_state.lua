@@ -1,4 +1,4 @@
-local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local ipairs = _tl_compat and _tl_compat.ipairs or ipairs; local package = _tl_compat and _tl_compat.package or package; local pairs = _tl_compat and _tl_compat.pairs or pairs; local pcall = _tl_compat and _tl_compat.pcall or pcall; local string = _tl_compat and _tl_compat.string or string; local table = _tl_compat and _tl_compat.table or table; local type = type; local _module_name = "server_state"
+local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local ipairs = _tl_compat and _tl_compat.ipairs or ipairs; local math = _tl_compat and _tl_compat.math or math; local package = _tl_compat and _tl_compat.package or package; local pairs = _tl_compat and _tl_compat.pairs or pairs; local pcall = _tl_compat and _tl_compat.pcall or pcall; local string = _tl_compat and _tl_compat.string or string; local table = _tl_compat and _tl_compat.table or table; local type = type; local _module_name = "server_state"
 
 
 local asserts = require("teal_language_server.util.asserts")
@@ -15,6 +15,7 @@ local json = require("cjson")
 local logger = logging.get_logger(_module_name)
 
 local ServerState = { TealProjectConfig = {} }
+
 
 
 
@@ -129,50 +130,32 @@ function ServerState:_validate_config(c)
       end
    end
 
-   local function values(t)
-      local k, v
-      return function()
-         k, v = next(t, k)
-         return v
+   local function string_list(value)
+      if type(value) ~= "table" then return false end
+
+      local count, last = 0, 0
+      for key, entry in pairs(value) do
+         if not (math.type(key) == "integer") or key < 1 or type(entry) ~= "string" then return false end
+         count = count + 1
+         if key > last then last = key end
       end
+      return count == last
    end
 
-   local function get_types_in_array(val, typefn)
-      typefn = typefn or type
-      local set = {}
-      for _, v in ipairs(val) do
-         set[typefn(v)] = true
-      end
-      return sort_in_place(from(keys(set)))
-   end
 
-   local function get_array_type(val, default)
-      if type(val) ~= "table" then
-         return type(val)
+   local function scripts_error(scripts)
+      if type(scripts) ~= "table" then return "Expected scripts to be a table" end
+      for command, hooks in pairs(scripts) do
+         if not (type(command) == "string") then return "Expected scripts to use command names" end
+         if type(hooks) ~= "table" then return "Expected scripts." .. command .. " to be a table" end
+         for hook, paths in pairs(hooks) do
+            if not (type(hook) == "string") then return "Expected scripts." .. command .. " to use hook names" end
+            if type(paths) ~= "string" and not string_list(paths) then
+               return "Expected scripts." .. command .. "." .. hook .. " to be a path or a list of paths"
+            end
+         end
       end
-      local ts = get_types_in_array(val)
-      if #ts == 0 then
-         ts[1] = default
-      end
-      return "{" .. table.concat(ts, "|") .. "}"
-   end
-
-   local function get_map_type(val, default_key, default_value)
-      if type(val) ~= "table" then
-         return type(val)
-      end
-
-      local key_types = get_types_in_array(from(keys(val)))
-      if #key_types == 0 then
-         key_types[1] = default_key
-      end
-
-
-      local val_types = get_types_in_array(from(values(val)), get_array_type)
-      if #val_types == 0 then
-         val_types[1] = default_value
-      end
-      return "{" .. table.concat(key_types, "|") .. ":" .. table.concat(val_types, "|") .. "}"
+      return nil
    end
 
    local valid_keys = {
@@ -185,7 +168,7 @@ function ServerState:_validate_config(c)
 
       include_dir = "{string}",
       global_env_def = "string",
-      scripts = "{string:{string}}",
+      dont_prune = "{string}",
 
       gen_compat = { ["off"] = true, ["optional"] = true, ["required"] = true },
       feat_arity = { ["on"] = true, ["off"] = true },
@@ -199,7 +182,10 @@ function ServerState:_validate_config(c)
    local warnings = {}
 
    for k, v in pairs(c) do
-      if k == "externals" then
+      if k == "scripts" then
+         local problem = scripts_error(v)
+         if problem then table.insert(errs, problem) end
+      elseif k == "externals" then
          if type(v) ~= "table" then
             table.insert(errs, "Expected externals to be a table, got " .. type(v))
          end
@@ -212,14 +198,12 @@ function ServerState:_validate_config(c)
                local sorted_keys = sort_in_place(from(keys(valid)))
                table.insert(errs, "Invalid value for " .. k .. ", expected one of: " .. table.concat(sorted_keys, ", "))
             end
-         else
-            local vtype = valid:find(":") and
-            get_map_type(v, valid:match("^{(.*):(.*)}$")) or
-            get_array_type(v, valid:match("^{(.*)}$"))
-
-            if vtype ~= valid then
-               table.insert(errs, string.format("Expected %s to be a %s, got %s", k, valid, vtype))
+         elseif valid == "{string}" then
+            if not string_list(v) then
+               table.insert(errs, "Expected " .. k .. " to be a list of strings")
             end
+         elseif type(v) ~= valid then
+            table.insert(errs, string.format("Expected %s to be a %s, got %s", k, valid, type(v)))
          end
       end
    end
@@ -240,7 +224,7 @@ function ServerState:_validate_config(c)
 
    local function verify_warnings(key)
       local arr = (c)[key]
-      if arr then
+      if string_list(arr) then
          for _, warning in ipairs(arr) do
             if not tl.warning_kinds[warning] then
                table.insert(errs, string.format("Unknown warning in %s: %q", key, warning))
@@ -251,10 +235,11 @@ function ServerState:_validate_config(c)
    verify_warnings("disable_warnings")
    verify_warnings("warning_error")
 
-   asserts.that(#errs == 0, "Found {} errors and {} warnings in config:\n{}\n{}", #errs, #warnings, errs, warnings)
+   asserts.that(#errs == 0, "Found {} errors and {} warnings in config:\n{}\n{}", #errs, #warnings,
+   table.concat(errs, "\n"), table.concat(warnings, "\n"))
 
    if #warnings > 0 then
-      logger:warning("Found %d warnings in config:\n%s", #warnings, warnings)
+      logger:warning("Found %d warnings in config:\n%s", #warnings, table.concat(warnings, "\n"))
    end
 end
 
