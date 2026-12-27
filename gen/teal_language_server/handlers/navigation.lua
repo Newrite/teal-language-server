@@ -310,6 +310,9 @@ function NavigationHandlers:_rename_plan(params)
    if target == nil then
       return nil, nil, nil, "No renameable symbol at this position"
    end
+   if target.kind == "enum_member" then
+      return nil, nil, nil, "Renaming an enum member would change its serialized value and miss string literals"
+   end
    if target.kind == "type" then
       return nil, nil, nil, "Renaming types is not supported yet: uses in type annotations are not tracked"
    end

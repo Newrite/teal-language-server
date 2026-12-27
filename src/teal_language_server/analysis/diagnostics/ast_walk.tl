@@ -9,7 +9,22 @@ local tl <const> = require("tl")
 
 local record ast_walk
    -- The node fields used by the server. Which fields are set depends on `kind`.
+   -- Optional metadata on checked expressions in the Newrite compiler.
+   record EnumPosition
+      f: string
+      y: integer
+      x: integer
+      tk: string
+   end
+
+   record EnumOwner
+      declname: string
+      value_positions: {string:EnumPosition}
+   end
+
    record AstNode is {AstNode}
+      enum_namespace: EnumOwner
+      enum_owner: EnumOwner
       kind: string
       tk: string
       y: integer

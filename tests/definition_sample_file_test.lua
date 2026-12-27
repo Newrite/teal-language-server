@@ -1,6 +1,7 @@
 package.path = "./?.lua;" .. package.path
 
 local tested = require("tested")
+local project = require("tests.helpers.project")
 local LspClient = require("tests.helpers.lsp_client")
 
 -- Document mirrors test/sample-file.tl exactly.
@@ -81,7 +82,7 @@ local function is_table(v)
 end
 
 local client
-local uri = "file:///tmp/tls_def_sample_file.tl"
+local uri = project.temp_uri("tls_def_sample_file.tl")
 
 tested.before(function()
     client = LspClient.new("teal-language-server")

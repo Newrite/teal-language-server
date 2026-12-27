@@ -55,8 +55,8 @@ local FILES = {
 local function start(files)
     dir = project.create(files)
     client = LspClient.new("teal-language-server")
-    client:initialize("file://" .. dir, { workspace = { workspaceEdit = { documentChanges = true } } })
-    local uri = "file://" .. dir .. "/main.tl"
+    client:initialize(project.uri(dir), { workspace = { workspaceEdit = { documentChanges = true } } })
+    local uri = project.uri(dir) .. "/main.tl"
     client:open_document(uri, files["main.tl"])
     client:wait_for_notification("textDocument/publishDiagnostics")
     return uri

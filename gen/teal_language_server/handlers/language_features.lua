@@ -1,4 +1,4 @@
-local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local ipairs = _tl_compat and _tl_compat.ipairs or ipairs; local math = _tl_compat and _tl_compat.math or math; local _tl_math_maxinteger = math.maxinteger or math.pow(2, 53); local pcall = _tl_compat and _tl_compat.pcall or pcall; local string = _tl_compat and _tl_compat.string or string; local table = _tl_compat and _tl_compat.table or table; local _module_name = "handlers.language_feature"
+local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local ipairs = _tl_compat and _tl_compat.ipairs or ipairs; local math = _tl_compat and _tl_compat.math or math; local _tl_math_maxinteger = math.maxinteger or math.pow(2, 53); local pairs = _tl_compat and _tl_compat.pairs or pairs; local pcall = _tl_compat and _tl_compat.pcall or pcall; local string = _tl_compat and _tl_compat.string or string; local table = _tl_compat and _tl_compat.table or table; local _module_name = "handlers.language_feature"
 
 local handler_helper = require("teal_language_server.handlers.handler_helper")
 local DocumentManager = require("teal_language_server.analysis.document_manager")
@@ -333,13 +333,26 @@ function LanguageFeatureHandlers:_on_completion(params, id)
    local candidates
 
    local member_receiver
+   local enum_receiver
    if ctx.kind == "member" then
       local receiver = expression_type(doc, ctx.receiver, ctx.in_type)
       member_receiver = receiver
       if receiver == nil then
          logger:info("Completion receiver has no recorded type")
       end
-      candidates = completion.member_candidates(report, receiver, ctx.op, ctx.in_type)
+      if ctx.op == "." and not ctx.in_type and ctx.receiver.ret_depth == 0 then
+         enum_receiver = references.enum_namespace(handler_helper.view(doc, true), ctx.receiver.y, ctx.receiver.x)
+      end
+      if enum_receiver then
+         candidates = {}
+         for name in pairs(enum_receiver.value_positions) do
+            if references.is_valid_name(name) then
+               table.insert(candidates, { label = name, kind = "enum_member", tier = completion.tiers.member_field })
+            end
+         end
+      else
+         candidates = completion.member_candidates(report, receiver, ctx.op, ctx.in_type)
+      end
    elseif ctx.kind == "type" then
       candidates = completion.type_candidates(report, path, pos.line + 1, pos.character + 1, doc:get_type_positions())
    elseif ctx.kind == "declaration" then
@@ -418,7 +431,11 @@ function LanguageFeatureHandlers:_on_completion(params, id)
       if c.kind ~= "keyword" and c.kind ~= "auto_import" then
          local uri = Uri.tostring(doc.uri)
          local decl_file, decl_line
-         if scope_decls[c.label] then
+         if enum_receiver then
+            local token = enum_receiver.value_positions[c.label]
+            decl_file, decl_line = token.f, token.y
+            item.detail = enum_receiver.declname .. "." .. c.label
+         elseif scope_decls[c.label] then
             decl_file, decl_line = path, scope_decls[c.label]
          elseif c.type_info and c.type_info.t == tl.typecodes.FUNCTION then
             decl_file, decl_line = self._server_state:absolute_path(c.type_info.file), c.type_info.y
@@ -614,6 +631,20 @@ end
 function LanguageFeatureHandlers:_on_hover(params, id)
    local pos = handler_helper.byte_position(self._document_manager, params)
    logger:trace("Received request for hover at position: %s", pos)
+   local current = handler_helper.get_document(self._document_manager, params)
+   if current then
+      local member = references.enum_at(handler_helper.view(current, true), pos.line + 1, pos.character + 1)
+      if member then
+         local value = string.format("```teal\n%s.%s = %q\n```", member.enum_name, member.name, member.name)
+         local comment = self:_doc_at(current, member.file, member.decl_y)
+         if comment then value = value .. "\n\n" .. comment end
+         self._lsp_reader_writer:send_rpc(id, {
+            range = current:to_lsp_range(member.y, member.x, member.yend, member.xend),
+            contents = { kind = "markdown", value = value },
+         })
+         return
+      end
+   end
    local node_info, doc = handler_helper.get_node_info(self._document_manager, params, pos)
    if node_info == nil then
       self._lsp_reader_writer:send_rpc(id, nil)
@@ -754,13 +785,13 @@ function LanguageFeatureHandlers:_on_semantic_tokens(params, id)
    local data = {}
    if doc then
       local previous_line, previous_start = 0, 0
-      for _, loc in ipairs(references.parameter_locations(handler_helper.view(doc, true))) do
+      for _, loc in ipairs(references.semantic_locations(handler_helper.view(doc, true))) do
          local range = doc:to_lsp_range(loc.y, loc.x, loc.yend, loc.xend)
          local line, start = range.start.line, range.start.character
          table.insert(data, line - previous_line)
          table.insert(data, line == previous_line and start - previous_start or start)
          table.insert(data, range["end"].character - start)
-         table.insert(data, 0)
+         table.insert(data, loc.enum_member and 1 or 0)
          table.insert(data, 0)
          previous_line, previous_start = line, start
       end

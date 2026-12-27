@@ -19,7 +19,7 @@ tested.after(function()
 end)
 
 tested.test("definition of locally defined function jumps to its declaration", function()
-    local uri = "file:///tmp/tls_def_1.tl"
+    local uri = project.temp_uri("tls_def_1.tl")
     local doc = table.concat({
         "local function my_func(): number",
         "  return 42",
@@ -61,7 +61,7 @@ tested.test("definition of locally defined function jumps to its declaration", f
 end)
 
 tested.test("definition of a locally defined record type jumps to its declaration", function()
-    local uri = "file:///tmp/tls_def_2.tl"
+    local uri = project.temp_uri("tls_def_2.tl")
     local doc = table.concat({
         "local record Point",
         "  x: number",
@@ -129,7 +129,7 @@ local QUALIFIED = table.concat({
 }, "\n")
 
 tested.test("definition of a qualified type name in an annotation (mod.Record)", function()
-    local uri = "file:///tmp/tls_def_qualified.tl"
+    local uri = project.temp_uri("tls_def_qualified.tl")
     client:open_document(uri, QUALIFIED)
     client:wait_for_notification("textDocument/publishDiagnostics")
 
@@ -148,8 +148,8 @@ tested.test("definition of a qualified type from another module", function()
         ["main.tl"] = 'local sort = require("sort")\nlocal function f(b: sort.RadixSortBuffers): integer return #b.keys end\nprint(f)',
     })
     client = LspClient.new("teal-language-server")
-    client:initialize("file://" .. dir)
-    local uri = "file://" .. dir .. "/main.tl"
+    client:initialize(project.uri(dir))
+    local uri = project.uri(dir) .. "/main.tl"
     client:open_document(uri, project.read(dir, "main.tl"))
     client:wait_for_notification("textDocument/publishDiagnostics")
 
@@ -183,7 +183,7 @@ local NESTED_TYPES = table.concat({
 }, "\n")
 
 tested.test("definition of nested type names used inside record bodies", function()
-    local uri = "file:///tmp/tls_def_nested_types.d.tl"
+    local uri = project.temp_uri("tls_def_nested_types.d.tl")
     client:open_document(uri, NESTED_TYPES)
     client:wait_for_notification("textDocument/publishDiagnostics")
     local f = "tls_def_nested_types.d.tl"
@@ -217,7 +217,7 @@ local function wheres(response)
 end
 
 tested.test("definition on a field declaration jumps to its implementation (same file)", function()
-    local uri = "file:///tmp/tls_def_impl_same.tl"
+    local uri = project.temp_uri("tls_def_impl_same.tl")
     client:open_document(uri, table.concat({
         "local record Shape",                                    -- 0
         "   area: function(self: Shape): number",                -- 1
@@ -263,8 +263,8 @@ tested.test("declaration in a .d.tl jumps to the implementation in a file that i
         }, "\n"),
     })
     client = LspClient.new("teal-language-server")
-    client:initialize("file://" .. dir)
-    local uri = "file://" .. dir .. "/graph.d.tl"
+    client:initialize(project.uri(dir))
+    local uri = project.uri(dir) .. "/graph.d.tl"
     client:open_document(uri, project.read(dir, "graph.d.tl"))
     client:wait_for_notification("textDocument/publishDiagnostics")
 

@@ -1,4 +1,4 @@
-local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local ipairs = _tl_compat and _tl_compat.ipairs or ipairs; local pairs = _tl_compat and _tl_compat.pairs or pairs; local table = _tl_compat and _tl_compat.table or table
+local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 then local p, m = pcall(require, 'compat53.module'); if p then _tl_compat = m end end; local ipairs = _tl_compat and _tl_compat.ipairs or ipairs; local pairs = _tl_compat and _tl_compat.pairs or pairs; local string = _tl_compat and _tl_compat.string or string; local table = _tl_compat and _tl_compat.table or table
 
 
 
@@ -67,6 +67,7 @@ symbols.kind_to_lsp = {
 
 
 
+
 local function def_kind(def)
    if def == nil then
       return "TypeParameter"
@@ -101,6 +102,13 @@ local function find_name_token(tokens, y, x, name)
    return nil
 end
 
+
+
+function symbols.enum_column(token, name)
+   local offset = token.tk:find(name, 1, true)
+   return token.x + (offset or 1) - 1
+end
+
 local function type_members(tokens, def, parent)
    local out = {}
    if def == nil then
@@ -113,12 +121,18 @@ local function type_members(tokens, def, parent)
       end
       table.sort(names)
       for _, k in ipairs(names) do
-
+         local token = def.value_positions and def.value_positions[k]
+         local y, x = parent.sel_y, parent.sel_x
+         local stop = parent.sel_xend
+         if token then
+            y, x = token.y, symbols.enum_column(token, k)
+            stop = x + #k
+         end
          table.insert(out, {
             name = k,
             kind = "EnumMember",
-            y = parent.sel_y, x = parent.sel_x, yend = parent.sel_yend, xend = parent.sel_xend,
-            sel_y = parent.sel_y, sel_x = parent.sel_x, sel_yend = parent.sel_yend, sel_xend = parent.sel_xend,
+            y = y, x = x, yend = y, xend = stop,
+            sel_y = y, sel_x = x, sel_yend = y, sel_xend = stop,
          })
       end
       return out

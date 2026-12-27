@@ -117,6 +117,9 @@ function EnvUpdater:_init_env_from_config(cfg)
             gen_target = gen_target,
          },
          predefined_modules = { env_def },
+         module_source = function(filename)
+            return self._document_manager:open_content(self._server_state:absolute_path(filename))
+         end,
       }
 
       local env = tl.new_env(opts)
@@ -357,7 +360,6 @@ function EnvUpdater:schedule_env_update(changed_path)
    end
    self._change_detected:set()
 end
-
 
 
 

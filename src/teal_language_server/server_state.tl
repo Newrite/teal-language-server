@@ -93,7 +93,7 @@ local capabilities = {
    inlayHintProvider = true,
    semanticTokensProvider = {
       legend = {
-         tokenTypes = { "parameter" },
+         tokenTypes = { "parameter", "enumMember" },
          tokenModifiers = setmetatable({} as {string}, json.empty_array_mt as metatable<{string}>),
       },
       full = true,

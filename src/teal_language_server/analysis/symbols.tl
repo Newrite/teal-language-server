@@ -65,6 +65,7 @@ local record TypeObj
    field_order: {string}
    fields: {string:TypeObj}
    enumset: {string:boolean}
+   value_positions: {string:ast_walk.EnumPosition}
 end
 
 local function def_kind(def: TypeObj): symbols.Kind
@@ -101,6 +102,13 @@ local function find_name_token(tokens: {tl.Token}, y: integer, x: integer, name:
    return nil
 end
 
+-- Keep quotes outside navigation ranges. Long bracket strings can have
+-- arbitrary delimiter widths, so use the original token for the offset.
+function symbols.enum_column(token: ast_walk.EnumPosition, name: string): integer
+   local offset = token.tk:find(name, 1, true)
+   return token.x + (offset or 1) - 1
+end
+
 local function type_members(tokens: {tl.Token}, def: TypeObj, parent: symbols.Symbol): {symbols.Symbol}
    local out: {symbols.Symbol} = {}
    if def == nil then
@@ -113,12 +121,18 @@ local function type_members(tokens: {tl.Token}, def: TypeObj, parent: symbols.Sy
       end
       table.sort(names)
       for _, k in ipairs(names) do
-         -- tl does not keep enum value positions; point at the enum itself
+         local token = def.value_positions and def.value_positions[k]
+         local y, x = parent.sel_y, parent.sel_x
+         local stop = parent.sel_xend
+         if token then
+            y, x = token.y, symbols.enum_column(token, k)
+            stop = x + #k
+         end
          table.insert(out, {
             name = k,
             kind = "EnumMember",
-            y = parent.sel_y, x = parent.sel_x, yend = parent.sel_yend, xend = parent.sel_xend,
-            sel_y = parent.sel_y, sel_x = parent.sel_x, sel_yend = parent.sel_yend, sel_xend = parent.sel_xend,
+            y = y, x = x, yend = y, xend = stop,
+            sel_y = y, sel_x = x, sel_yend = y, sel_xend = stop,
          })
       end
       return out

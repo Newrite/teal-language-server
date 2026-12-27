@@ -1,6 +1,7 @@
 package.path = "./?.lua;" .. package.path
 
 local tested = require("tested")
+local project = require("tests.helpers.project")
 local cjson = require("cjson")
 local LspClient = require("tests.helpers.lsp_client")
 local position = require("teal_language_server.util.position")
@@ -162,28 +163,22 @@ tested.test("invalid tlconfig.lua is reported via showMessage and the server kee
     -- replace the default client with one rooted in a project with a broken config
     client:shutdown()
 
-    local dir = os.tmpname()
-    os.remove(dir)
-    assert(require("lfs").mkdir(dir))
-    local f = assert(io.open(dir .. "/tlconfig.lua", "w"))
-    f:write('return { gen_target = "9.9" }')
-    f:close()
+    local dir = project.create({ ["tlconfig.lua"] = 'return { gen_target = "9.9" }' })
 
     client = LspClient.new("teal-language-server")
-    local init = client:initialize("file://" .. dir)
+    local init = client:initialize(project.uri(dir))
     tested.assert({ given = "initialize with bad config", should = "succeed", expected = true, actual = init.result ~= nil and init.result.capabilities ~= nil })
 
     local msg = client:wait_for_notification("window/showMessage", 5000)
     tested.assert({ given = "showMessage", should = "be an error", expected = 1, actual = msg.type })
     tested.assert({ given = "showMessage", should = "mention tlconfig.lua", expected = true, actual = msg.message:find("tlconfig.lua", 1, true) ~= nil })
 
-    local uri = "file://" .. dir .. "/a.tl"
+    local uri = project.uri(dir) .. "/a.tl"
     client:open_document(uri, "local x: integer = 'no'\nprint(x)")
     local diags = client:wait_for_notification("textDocument/publishDiagnostics").diagnostics
     tested.assert({ given = "type error after bad config", should = "still be diagnosed", expected = true, actual = #diags > 0 })
 
-    os.remove(dir .. "/tlconfig.lua")
-    os.remove(dir)
+    project.remove(dir)
 end)
 
 return tested

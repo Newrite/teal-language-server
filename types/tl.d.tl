@@ -472,6 +472,8 @@ local record tl
    record EnvOptions
       defaults: CheckOptions
       predefined_modules: {string}
+      -- Optional in-memory source for a resolved module. nil keeps the disk content.
+      module_source: function(filename: string): string
    end
 
    enum NodeKind

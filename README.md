@@ -10,6 +10,30 @@ The rest is the repo's original README:
 
 A language server for the [Teal language](https://github.com/teal-language/tl)
 
+## Qualified enum members
+
+For the optional `Direction.north` syntax use the checked compiler from
+[Newrite/tl](https://github.com/Newrite/tl) at `49aa3ed` or a compatible revision.
+The default LuaRocks dependency still supports ordinary Teal. Keep it for
+building the server with Cyan. For the editor, load the trusted compiler
+in the language server process before importing any server modules.
+
+```lua
+package.loaded.tl = dofile("/absolute/path/to/Newrite-tl/tl.lua")
+require("teal_language_server.main")
+```
+
+With a source checkout, add `gen/?.lua` to the front of `package.path` first.
+To run `tested tests/enum_members_test.lua` with the same compiler, set
+`LUA_INIT_5_4` to `@/absolute/path/to/init.lua` for that command.
+Put only the first line above in that file. The child server inherits it.
+These tests are skipped with the stock 0.24.8 compiler.
+
+Dot completion on enum types includes valid identifier members. Hover,
+definition, references and semantic tokens use the enum declaration even
+through an alias or import. String literals do not count as symbol uses.
+Rename is disabled because changing the member changes its serialized value.
+
 ## Features
 
 * Diagnostics (`textDocument/publishDiagnostics`): compiler errors and warnings plus lint rules, with rule codes, configurable severities and suppression comments (see [Configuration](#configuration))

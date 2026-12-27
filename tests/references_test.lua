@@ -147,8 +147,8 @@ tested.test("record field references and rename across open files, including tab
         "print(other.x, Vec.origin())")            -- 5
     local dir = project.create({ ["mod.tl"] = mod, ["main.tl"] = main })
     client = LspClient.new("teal-language-server")
-    client:initialize("file://" .. dir, { workspace = { workspaceEdit = { documentChanges = true } } })
-    local mod_uri, main_uri = "file://" .. dir .. "/mod.tl", "file://" .. dir .. "/main.tl"
+    client:initialize(project.uri(dir), { workspace = { workspaceEdit = { documentChanges = true } } })
+    local mod_uri, main_uri = project.uri(dir) .. "/mod.tl", project.uri(dir) .. "/main.tl"
     open(mod_uri, mod)
     open(main_uri, main)
 

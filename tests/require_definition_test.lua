@@ -42,8 +42,8 @@ end)
 local function start(files, root_files)
     dir = project.create(files)
     client = LspClient.new("teal-language-server")
-    client:initialize("file://" .. dir)
-    local uri = "file://" .. dir .. "/" .. root_files
+    client:initialize(project.uri(dir))
+    local uri = project.uri(dir) .. "/" .. root_files
     client:open_document(uri, files[root_files])
     client:wait_for_notification("textDocument/publishDiagnostics")
     return uri
@@ -51,7 +51,7 @@ end
 
 local function target(uri, line, character)
     local r = client:get_definition(uri, line, character)
-    return type(r.result) == "table" and r.result.uri and r.result.uri:sub(#("file://" .. dir) + 2) or "none"
+    return type(r.result) == "table" and r.result.uri and r.result.uri:sub(#(project.uri(dir)) + 2) or "none"
 end
 
 tested.test("definition on a nested module's require opens its file", function()

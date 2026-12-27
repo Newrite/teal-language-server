@@ -81,7 +81,7 @@ local TEXT = lines(
 tested.test("definition is one of the declarations references report", function()
     client = LspClient.new("teal-language-server")
     client:initialize()
-    local uri = "file:///tmp/tls_agree.tl"
+    local uri = project.temp_uri("tls_agree.tl")
     client:open_document(uri, TEXT)
     client:wait_for_notification("textDocument/publishDiagnostics")
 
@@ -111,9 +111,9 @@ tested.test("definition of a field of a record from another open module", functi
             "print(s.area)"),
     })
     client = LspClient.new("teal-language-server")
-    client:initialize("file://" .. dir)
-    local shapes_uri = "file://" .. dir .. "/shapes.tl"
-    local main_uri = "file://" .. dir .. "/main.tl"
+    client:initialize(project.uri(dir))
+    local shapes_uri = project.uri(dir) .. "/shapes.tl"
+    local main_uri = project.uri(dir) .. "/main.tl"
     client:open_document(shapes_uri, project.read(dir, "shapes.tl"))
     client:wait_for_notification("textDocument/publishDiagnostics")
     client:open_document(main_uri, project.read(dir, "main.tl"))

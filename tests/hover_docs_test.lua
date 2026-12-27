@@ -52,7 +52,7 @@ end
 tested.test("hover shows the documentation of locals, functions, fields and methods", function()
     client = LspClient.new("teal-language-server")
     client:initialize()
-    local uri = "file:///tmp/tls_hover_docs.tl"
+    local uri = project.temp_uri("tls_hover_docs.tl")
     client:open_document(uri, lines(
         "-- A point in the plane.",           -- 0
         "local record Point",                 -- 1
@@ -94,9 +94,9 @@ tested.test("hover shows documentation written in another open module", function
             "print(util.double(2))"),
     })
     client = LspClient.new("teal-language-server")
-    client:initialize("file://" .. dir)
-    local util_uri = "file://" .. dir .. "/util.tl"
-    local main_uri = "file://" .. dir .. "/main.tl"
+    client:initialize(project.uri(dir))
+    local util_uri = project.uri(dir) .. "/util.tl"
+    local main_uri = project.uri(dir) .. "/main.tl"
     client:open_document(util_uri, project.read(dir, "util.tl"))
     client:wait_for_notification("textDocument/publishDiagnostics")
     client:open_document(main_uri, project.read(dir, "main.tl"))
@@ -122,7 +122,7 @@ tested.test("completionItem/resolve adds the documentation of locals, fields and
     local init = client:initialize()
     tested.assert({ given = "the server capabilities", should = "advertise completion resolve", expected = true,
         actual = init.result.capabilities.completionProvider.resolveProvider == true })
-    local uri = "file:///tmp/tls_resolve_docs.tl"
+    local uri = project.temp_uri("tls_resolve_docs.tl")
     client:open_document(uri, lines(
         "local record Point",                  -- 0
         "   -- Horizontal position.",          -- 1

@@ -82,6 +82,10 @@ local references = { Target = {}, Location = {}, View = {} }
 
 
 
+
+
+
+
 local NAME_KINDS = {
    variable = true,
    identifier = true,
@@ -142,12 +146,15 @@ end
 
 
 
+
+
+
 local index_cache = setmetatable({}, { __mode = "k" })
 
 local function index_of(view)
    local cached = index_cache[view.ast]
    if cached then return cached end
-   local index = { parents = {}, names_by_line = {} }
+   local index = { parents = {}, names_by_line = {}, namespaces = {}, members = {} }
    local parents = index.parents
    local names = index.names_by_line
 
@@ -158,6 +165,21 @@ local function index_of(view)
       end
       seen[node] = true
       parents[node] = parent
+      if node.enum_namespace and node.y and node.x then
+         index.namespaces[node.y] = index.namespaces[node.y] or {}
+         index.namespaces[node.y][node.x] = node.enum_namespace
+      end
+      if node.enum_owner and node.e2 then
+         local key, owner = node.e2, node.enum_owner
+         local decl = owner.value_positions and owner.value_positions[key.tk]
+         if decl then
+            table.insert(index.members, {
+               kind = "enum_member", name = key.tk, enum_name = owner.declname,
+               file = decl.f, decl_y = decl.y, decl_x = symbols.enum_column(decl, key.tk),
+               y = key.y, x = key.x, yend = key.y, xend = key.x + #key.tk,
+            })
+         end
+      end
       if NAME_KINDS[node.kind] and node.tk and node.y then
          local row = names[node.y]
          if row == nil then
@@ -186,6 +208,45 @@ local function index_of(view)
    end
    index_cache[view.ast] = index
    return index
+end
+
+function references.enum_namespace(view, y, x)
+   local row = view.ast and index_of(view).namespaces[y]
+   return row and row[x]
+end
+
+
+local function enum_members(view)
+   local index = index_of(view)
+   if not index.declarations_indexed then
+      index.declarations_indexed = true
+      local function declarations(list, owner)
+         for _, sym in ipairs(list or {}) do
+            if owner and sym.kind == "EnumMember" and
+               (owner.sel_y ~= sym.sel_y or owner.sel_x ~= sym.sel_x) then
+               table.insert(index.members, {
+                  kind = "enum_member", name = sym.name, enum_name = owner.name, is_declaration = true,
+                  file = view.path, decl_y = sym.sel_y, decl_x = sym.sel_x,
+                  y = sym.sel_y, x = sym.sel_x, yend = sym.sel_yend, xend = sym.sel_xend,
+               })
+            elseif sym.children then
+               declarations(sym.children, sym)
+            end
+         end
+      end
+      declarations(view.get_symbols())
+   end
+   return index.members
+end
+
+function references.enum_at(view, y, x)
+   if not view.ast then return nil end
+   for _, member in ipairs(enum_members(view)) do
+      if member.y == y and member.x <= x and x < member.xend then
+         return member
+      end
+   end
+   return nil
 end
 
 local function parents_of(view)
@@ -325,6 +386,8 @@ end
 function references.resolve_target(view, normalize, y, x)
    if view.ast == nil then return nil end
    local parents = parents_of(view)
+   local member = references.enum_at(view, y, x)
+   if member then return member end
    local node = node_at(view, y, x)
 
    if node == nil then
@@ -393,7 +456,7 @@ end
 
 
 
-function references.parameter_locations(view)
+function references.semantic_locations(view)
    local out = {}
    if view.ast == nil then return out end
    local index = index_of(view)
@@ -423,6 +486,12 @@ function references.parameter_locations(view)
                end
             end
          end
+      end
+   end
+   for _, m in ipairs(enum_members(view)) do
+      if m.y == m.yend and m.xend > m.x then
+         table.insert(out, { file = view.path, kind = "read", enum_member = true,
+y = m.y, x = m.x, yend = m.yend, xend = m.xend, })
       end
    end
    table.sort(out, function(a, b)
@@ -614,7 +683,7 @@ end
 
 
 function references.declarations(target, load_symbols)
-   if target.kind == "local" or target.kind == "type" then
+   if target.kind == "local" or target.kind == "type" or target.kind == "enum_member" then
       return { { file = target.file, kind = "decl", y = target.decl_y, x = target.decl_x, yend = target.decl_y, xend = target.decl_x + #target.name } }
    elseif target.kind == "field" then
       local decls = field_declarations(target, load_symbols)
@@ -643,14 +712,26 @@ function references.find(views, target, normalize, load_symbols)
    local unresolved = {}
    for _, view in ipairs(views) do
       if view.ast then
-         if target.kind == "field" then
+         if target.kind == "enum_member" then
+            for _, member in ipairs(enum_members(view)) do
+               if not member.is_declaration and member.name == target.name and
+                  member.decl_y == target.decl_y and member.decl_x == target.decl_x and
+                  normalize(member.file) == normalize(target.file) then
+                  table.insert(out, { file = view.path, kind = "read",
+y = member.y, x = member.x, yend = member.yend, xend = member.xend, })
+               end
+            end
+         elseif target.kind == "field" then
             collect_fields(view, normalize, target, out, unresolved)
          elseif target.kind == "global" or view.path == target.file then
             collect_names(view, target, out)
          end
       end
    end
-   if target.kind == "field" then
+   if target.kind == "enum_member" then
+      table.insert(out, { file = normalize(target.file), kind = "decl", y = target.decl_y, x = target.decl_x,
+yend = target.decl_y, xend = target.decl_x + #target.name, })
+   elseif target.kind == "field" then
       for _, decl in ipairs(field_declarations(target, load_symbols)) do
          table.insert(out, decl)
       end

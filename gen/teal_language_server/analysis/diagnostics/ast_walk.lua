@@ -7,7 +7,22 @@ local _tl_compat; if (tonumber((_VERSION or ''):match('[%d.]*$')) or 0) < 5.3 th
 
 local tl = require("tl")
 
-local ast_walk = { AstNode = { Operator = {} } }
+local ast_walk = { EnumPosition = {}, EnumOwner = {}, AstNode = { Operator = {} } }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

@@ -117,6 +117,9 @@ function EnvUpdater:_init_env_from_config(cfg: ServerState.TealProjectConfig): t
             gen_target = gen_target,
          },
          predefined_modules = {env_def},
+         module_source = function(filename: string): string
+            return self._document_manager:open_content(self._server_state:absolute_path(filename))
+         end,
       }
 
       local env = tl.new_env(opts)
@@ -358,9 +361,8 @@ function EnvUpdater:schedule_env_update(changed_path?: string)
    self._change_detected:set()
 end
 
--- Makes module resolution read open documents from their editor buffers, so
--- importers see unsaved edits. tl looks `search_module` up on its module table
--- at require time, so wrapping it here covers every require it performs.
+-- Legacy tl resolves imports through its public search_module. Modular tl
+-- reads source via the per-environment callback in _init_env_from_config.
 function EnvUpdater:_install_open_document_overlay()
    local original = tl.search_module
    tl.search_module = function(module_name: string, search_all: boolean): string, FILE, {string}
