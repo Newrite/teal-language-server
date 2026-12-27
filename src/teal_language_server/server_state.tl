@@ -82,7 +82,7 @@ local capabilities = {
       resolveProvider = true,
    },
    signatureHelpProvider = {
-      triggerCharacters = { "(" }
+      triggerCharacters = { "(", "," },
    },
    documentSymbolProvider = true,
    referencesProvider = true,

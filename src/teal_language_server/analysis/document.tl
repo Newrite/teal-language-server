@@ -378,22 +378,22 @@ function Document:clear_cache()
    logger:debug("Cleared cache for document %s", self._uri)
 end
 
-function Document:update_text(text: string, version: integer)
+function Document:update_text(text: string, version: integer): boolean
    logger:debug("document update_text called (version %s)", version)
-
-   if not version or not self._version or self._version < version then
+   if version and self._version and version <= self._version then
+      return false
+   end
+   if version then
+      self._version = version
+   end
+   if self._content ~= text then
       self:clear_cache()
-
       self._content = text
       self._content_lines = nil
-      if version then
-         self._version = version
-      end
+      self._tree = teal_parser:parse_string(text)
+      self._tree_cursor = self._tree:root():create_cursor()
    end
-
-   -- update tree and tree cursor as well
-   self._tree = teal_parser:parse_string(self._content)
-   self._tree_cursor = self._tree:root():create_cursor()
+   return true
 end
 
 function Document:_publish_diagnostics(diagnostics: {lsp.Diagnostic}, version?: number)

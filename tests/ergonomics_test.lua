@@ -86,6 +86,11 @@ tested.test("keywords are offered when completing a bare identifier", function()
     tested.assert({ given = "member completion on math.", should = "offer members but no keywords", expected = "abs, no local", actual = (find_item(r.result and r.result.items, "abs") and "abs" or "no abs") .. ", " .. (find_item(r.result and r.result.items, "local") and "local" or "no local") })
 end)
 
+local signature_capabilities = { textDocument = { signatureHelp = { signatureInformation = {
+    parameterInformation = { labelOffsetSupport = true },
+    activeParameterSupport = true,
+} } } }
+
 local function sig_at(uri, line, character)
     local r = client:get_signature_help(uri, line, character)
     return r.result
@@ -98,7 +103,7 @@ local function param_text(sig)
 end
 
 tested.test("signature help tracks the active parameter anywhere inside the call", function()
-    start()
+    start(signature_capabilities)
     local uri = "file:///tmp/tls_erg_sig.tl"
     local text = lines(
         "local function add(a: integer, b: integer): integer return a + b end",
@@ -118,7 +123,7 @@ tested.test("signature help tracks the active parameter anywhere inside the call
 end)
 
 tested.test("signature help for a ':' method call skips the implicit self", function()
-    start()
+    start(signature_capabilities)
     local uri = "file:///tmp/tls_erg_sig_method.tl"
     open(uri, lines(
         "local record Graph",
@@ -131,7 +136,7 @@ tested.test("signature help for a ':' method call skips the implicit self", func
 end)
 
 tested.test("signature help inside a table constructor argument", function()
-    start()
+    start(signature_capabilities)
     local uri = "file:///tmp/tls_erg_sig_table.tl"
     open(uri, lines(
         "local record Desc",

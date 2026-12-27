@@ -65,58 +65,60 @@ function LanguageFeatureHandlers:_completion_item(doc: Document, key: string, ti
    end
    if ti.t == tl.typecodes.FUNCTION and ti.str then
       local args = doc:get_function_args_string(ti)
-      if args then
-         item.documentation = {
-            kind = "markdown",
-            value = "```teal\n" .. lsp_formatter.create_function_string(ti.str, args, key) .. "\n```",
-         }
-         if not followed_by_call and self._server_state:client_capability("textDocument", "completion", "completionItem", "snippetSupport") then
-            local placeholders: {string} = {}
-            for i, name in ipairs(args) do
-               if not (i == 1 and colon_access and name == "self") and name ~= "..." then
-                  table.insert(placeholders, "${" .. (#placeholders + 1) .. ":" .. snippet_escape(name) .. "}")
-               end
+      item.documentation = {
+         kind = "markdown",
+         value = "```teal\n" .. lsp_formatter.create_function_string(ti.str, args, key, colon_access) .. "\n```",
+      }
+      if not followed_by_call and self._server_state:client_capability("textDocument", "completion", "completionItem", "snippetSupport") then
+         local placeholders: {string} = {}
+         local count = #(ti.args or {})
+         for i = colon_access and 2 or 1, count do
+            local name = args and args[i]
+            if name == "..." or (ti.vararg and i == count and (name == nil or name == "_")) then
+               name = "values"
+            elseif name == nil or name == "_" then
+               name = "arg" .. (#placeholders + 1)
             end
-            item.insertText = key .. "(" .. table.concat(placeholders, ", ") .. ")"
-            item.insertTextFormat = 2
+            table.insert(placeholders, "${" .. (#placeholders + 1) .. ":" .. snippet_escape(name) .. "}")
          end
+         item.insertText = key .. "(" .. table.concat(placeholders, ", ") .. ")"
+         item.insertTextFormat = 2
       end
    end
    return item
 end
 
--- Completion of module names inside `require("...")`. Returns true if the
--- cursor is in such a string (and a response was sent).
-function LanguageFeatureHandlers:_complete_require(params: lsp.Method.Params, id: integer, pos: lsp.Position): boolean
-   local doc = handler_helper.get_document(self._document_manager, params)
-   if doc == nil then
-      return false
-   end
-   local line = doc:get_line(pos.line)
-   local before = line:sub(1, pos.character)
-   local start_col = before:match("require%s*%(?%s*[\"']()[%w_%.%-]*$") as integer
-   if start_col == nil then
-      return false
-   end
-   local index = self._server_state:get_workspace_index()
-   workspace_index.refresh(index, function(path: string): string
-      return self._document_manager:open_content(path)
-   end)
-   local range: lsp.Range = {
-      start = lsp.position(pos.line, position.byte_to_utf16(line, start_col - 1)),
-      ["end"] = lsp.position(pos.line, position.byte_to_utf16(line, pos.character)),
-   }
+-- Completes the content of a short quoted string, preserving its delimiter.
+local function quote_content(text: string, quote: string): string
+   return (text:gsub(".", function(c: string): string
+      if c == quote or c == "\\" then
+         return "\\" .. c
+      elseif c:match("%c") then
+         return string.format("\\%03d", c:byte())
+      end
+      return c
+   end))
+end
+
+function LanguageFeatureHandlers:_project_modules(): {workspace_index.Module}
+   return workspace_index.modules(self._server_state:get_workspace_index(),
+      function(path: string): string return self._server_state:absolute_path(path) end,
+      self._server_state:get_env())
+end
+
+function LanguageFeatureHandlers:_require_items(doc: Document, ctx: completion.Context): {any}
+   local range = doc:to_lsp_range(ctx.literal.y, ctx.content_x, ctx.literal.y, ctx.content_xend)
+   local quote = ctx.literal.tk:sub(1, 1)
    local items: {any} = {}
-   for _, name in ipairs(workspace_index.module_names(index)) do
+   for _, module in ipairs(self:_project_modules()) do
       table.insert(items, {
-         label = name,
+         label = module.name,
          kind = lsp.completion_item_kind.Module,
-         textEdit = { range = range, newText = name },
+         data = { module = module.name, modulePath = module.path },
+         textEdit = { range = range, newText = quote_content(module.name, quote) },
       })
    end
-   setmetatable(items, json.empty_array_mt as metatable<{any}>)
-   self._lsp_reader_writer:send_rpc(id, { isIncomplete = false, items = items })
-   return true
+   return items
 end
 
 local candidate_kind_to_lsp <const>: {completion.CandidateKind:integer} = {
@@ -161,7 +163,7 @@ local function expression_type(doc: Document, key: semantic.ExprKey, names_only:
       local t = tokens[i]
       if t.kind == "identifier" then
          table.insert(names, t.tk)
-      elseif t.tk ~= "." then
+      elseif t.tk ~= "." and t.tk ~= ":" then
          return nil
       end
    end
@@ -176,36 +178,35 @@ function LanguageFeatureHandlers:_auto_import_candidates(doc: Document, ctx: com
    if ctx.prefix == "" then
       return {}
    end
-   local index = self._server_state:get_workspace_index()
-   workspace_index.refresh_if_stale(index, function(p: string): string
-      return self._document_manager:open_content(p)
-   end, 2000)
    local visible: {string:boolean} = {}
    for _, c in ipairs(in_scope) do
       visible[c.label] = true
    end
+   local tokens = doc:get_tokens()
+   completion.reserve_other_names(tokens, ctx, visible)
    local modules: {completion.ModuleRef} = {}
-   for _, m in ipairs(workspace_index.modules(index)) do
+   for _, m in ipairs(self:_project_modules()) do
       table.insert(modules, { name = m.name, path = m.path })
    end
    return completion.auto_import_candidates(modules, doc.uri.path,
-      completion.required_modules(doc:get_tokens()), visible, ctx.prefix)
+      completion.required_modules(tokens), visible, ctx.prefix)
 end
 
 -- The edit adding `local name = require("module")` with the file's other
 -- requires (see completion.import_insertion_line).
 function LanguageFeatureHandlers:_import_edit(doc: Document, name: string, module: string): {string:any}
    local line = completion.import_insertion_line(doc:get_tokens()) - 1
-   local text = string.format("local %s = require(\"%s\")", name, module)
+   local text = string.format("local %s = require(\"%s\")", name, quote_content(module, "\""))
+   local newline = doc.content:find("\r\n", 1, true) and "\r\n" or "\n"
    local line_count = #position.split_lines(doc.content)
    if line >= line_count and doc.content:sub(-1) ~= "\n" then
       -- after a last line without a newline: append to it
       local last = line_count - 1
       local at = doc:byte_to_lsp_position(last, #doc:get_line(last))
-      return { range = { start = at, ["end"] = at }, newText = "\n" .. text }
+      return { range = { start = at, ["end"] = at }, newText = newline .. text }
    end
    local at = lsp.position(line, 0)
-   return { range = { start = at, ["end"] = at }, newText = text .. "\n" }
+   return { range = { start = at, ["end"] = at }, newText = text .. newline }
 end
 
 -- Types a string literal is expected to have, from where tl recorded them.
@@ -214,7 +215,7 @@ local function literal_expected_types(doc: Document, ctx: completion.Context): {
    local tokens = doc:get_tokens()
    if ctx.literal_source == "argument" then
       local callee = semantic.expression_key(tokens, ctx.call_paren - 1)
-      local fn = callee and doc:type_of_expression(callee)
+      local fn = callee and expression_type(doc, callee, false)
       -- a method call through ":" passes the receiver as the first argument
       local index = ctx.arg_index + 1 + (ctx.method_call and 1 or 0)
       return completion.parameter_types(report, fn, index)
@@ -257,10 +258,48 @@ function LanguageFeatureHandlers:_literal_items(doc: Document, ctx: completion.C
          -- clients filter on the text the edit replaces, i.e. the typed content
          filterText = v,
          sortText = string.format("%02d_%s", completion.tiers.member_field, v),
-         textEdit = { range = range, newText = v },
+         textEdit = { range = range, newText = quote_content(v, ctx.literal.tk:sub(1, 1)) },
       })
    end
    return items
+end
+
+-- A partial key such as { dep| } is parsed as a positional value. If
+-- that hides the constructed record, recover its expected type from the
+-- declaration, assignment target or call parameter recorded by Teal.
+local function constructor_type(doc: Document, ctx: completion.Context): tl.TypeInfo
+   local report = doc:get_type_report()
+   local open = ctx.table_open
+   local found = semantic.type_at_key(report, doc.uri.path, open.y, open.x, 0)
+   if found and found.t == tl.typecodes.RECORD then
+      return found
+   end
+   local tokens = doc:get_tokens()
+   local i = ast_walk.token_index_at(tokens, open.y, open.x)
+   local prior = tokens[i - 1]
+   if prior and prior.tk == "=" then
+      local first = i - 2
+      while tokens[first] and tokens[first].y == prior.y and tokens[first].tk ~= "local" and tokens[first].tk ~= "global"
+         and tokens[first].tk ~= "=" and tokens[first].tk ~= ";" do
+         first = first - 1
+      end
+      if tokens[first] and (tokens[first].tk == "local" or tokens[first].tk == "global") then
+         local name = tokens[first + 1]
+         return name and semantic.type_at_key(report, doc.uri.path, name.y, name.x, 0)
+      end
+      local target = semantic.expression_key(tokens, i - 2)
+      return target and expression_type(doc, target, true)
+   elseif prior and (prior.tk == "(" or prior.tk == ",") then
+      local paren, commas, method = semantic.enclosing_call(tokens, open.y, open.x)
+      if paren then
+         local opening = ast_walk.token_index_at(tokens, paren.y, paren.x)
+         local callee = semantic.expression_key(tokens, opening - 1)
+         local fn = callee and expression_type(doc, callee, false)
+         local parameters = completion.parameter_types(report, fn, commas + (method and 2 or 1))
+         if #parameters == 1 then return parameters[1] end
+      end
+   end
+   return nil
 end
 
 function LanguageFeatureHandlers:_on_completion(params: lsp.Method.Params, id: integer): nil
@@ -272,10 +311,6 @@ function LanguageFeatureHandlers:_on_completion(params: lsp.Method.Params, id: i
    local pos = doc:to_byte_position(params.position as lsp.Position)
    logger:info("Received request for completion at position: %s", pos)
 
-   if self:_complete_require(params, id, pos) then
-      return
-   end
-
    local line = doc:get_line(pos.line)
    local ctx = completion.context(doc:get_tokens(), pos.line + 1, pos.character + 1,
       doc:syntax_hint_at(pos.line, pos.character), line:sub(pos.character + 1))
@@ -286,8 +321,8 @@ function LanguageFeatureHandlers:_on_completion(params: lsp.Method.Params, id: i
       return
    end
 
-   if ctx.kind == "literal" then
-      local literal_items = self:_literal_items(doc, ctx)
+   if ctx.kind == "literal" or ctx.kind == "require" then
+      local literal_items = ctx.kind == "require" and self:_require_items(doc, ctx) or self:_literal_items(doc, ctx)
       setmetatable(literal_items, json.empty_array_mt as metatable<{any}>)
       self._lsp_reader_writer:send_rpc(id, { isIncomplete = false, items = literal_items })
       return
@@ -309,14 +344,16 @@ function LanguageFeatureHandlers:_on_completion(params: lsp.Method.Params, id: i
       candidates = completion.type_candidates(report, path, pos.line + 1, pos.character + 1, doc:get_type_positions())
    elseif ctx.kind == "declaration" then
       candidates = completion.keyword_candidates(completion.declaration_keywords)
-   elseif ctx.kind == "constructor" and completion.constructor_candidates(report,
-         semantic.type_at_key(report, path, ctx.table_open.y, ctx.table_open.x, 0), {})[1] then
-      -- a record constructor: its fields, not the scope (a record has no
-      -- positional entries)
-      local table_type = semantic.type_at_key(report, path, ctx.table_open.y, ctx.table_open.x, 0)
-      member_receiver = table_type
-      candidates = completion.constructor_candidates(report, table_type, ctx.present_keys)
-   else
+   elseif ctx.kind == "constructor" then
+      local table_type = constructor_type(doc, ctx)
+      if table_type and table_type.t == tl.typecodes.RECORD then
+         member_receiver = table_type
+         candidates = completion.constructor_candidates(report, table_type, ctx.present_keys)
+      else
+         ctx.kind = "scope"
+      end
+   end
+   if candidates == nil then
       candidates = completion.scope_candidates(report, path, pos.line + 1, pos.character + 1,
          doc:get_type_positions(), ctx.prefix_y, ctx.prefix_x)
       for _, c in ipairs(self:_auto_import_candidates(doc, ctx, candidates)) do
@@ -344,8 +381,19 @@ function LanguageFeatureHandlers:_on_completion(params: lsp.Method.Params, id: i
       end
    end
 
+   local edit_range = doc:to_lsp_range(ctx.prefix_y, ctx.prefix_x, ctx.prefix_y, ctx.prefix_xend)
    local items: {any} = {}
    for _, c in ipairs(completion.sort(candidates)) do
+      local import_edit = c.kind == "auto_import" and self:_import_edit(doc, c.label, c.module)
+      if import_edit then
+         local import_range = import_edit.range as lsp.Range
+         local insertion = import_range.start
+         -- LSP forbids an additional edit at the main completion's insertion point.
+         if insertion.line == edit_range.start.line and insertion.character >= edit_range.start.character
+            and insertion.character <= edit_range["end"].character then
+            goto continue
+         end
+      end
       local item: {string:any}
       if c.type_info and c.kind ~= "keyword" then
          item = self:_completion_item(doc, c.label, c.type_info, c.colon_call or false, ctx.followed_by_call)
@@ -355,10 +403,11 @@ function LanguageFeatureHandlers:_on_completion(params: lsp.Method.Params, id: i
       if c.kind == "auto_import" then
          item.kind = lsp.completion_item_kind.Module
          item.detail = string.format("require(\"%s\")", c.module)
-         item.additionalTextEdits = { self:_import_edit(doc, c.label, c.module) }
+         item.additionalTextEdits = { import_edit }
+         item.data = { module = c.module, modulePath = c.module_path }
       elseif ctx.kind == "constructor" then
          item.kind = lsp.completion_item_kind.Field
-         item.insertText = c.label .. " = "
+         item.insertText = ctx.followed_by_assignment and c.label or (c.label .. " = ")
          item.insertTextFormat = nil
       elseif c.kind == "type" then
          item.kind = type_kind_to_lsp(c.type_info)
@@ -366,68 +415,43 @@ function LanguageFeatureHandlers:_on_completion(params: lsp.Method.Params, id: i
          item.kind = candidate_kind_to_lsp[c.kind] or item.kind
       end
       item.sortText = string.format("%02d_%s", c.tier, c.label)
-      if owner_key and c.kind ~= "keyword" then
-         item.data = { uri = Uri.tostring(doc.uri), owner = owner_key, name = c.label }
-      elseif scope_decls[c.label] and c.kind ~= "keyword" then
-         item.data = { uri = Uri.tostring(doc.uri), file = path, line = scope_decls[c.label] }
-      elseif c.type_info and c.type_info.t == tl.typecodes.FUNCTION and c.type_info.y and c.type_info.file then
-         -- a function on a module table: tl records its type at `function M.f`
-         item.data = { uri = Uri.tostring(doc.uri), file = c.type_info.file, line = c.type_info.y }
+      if c.kind ~= "keyword" and c.kind ~= "auto_import" then
+         local uri = Uri.tostring(doc.uri)
+         local decl_file, decl_line: string, integer
+         if scope_decls[c.label] then
+            decl_file, decl_line = path, scope_decls[c.label]
+         elseif c.type_info and c.type_info.t == tl.typecodes.FUNCTION then
+            decl_file, decl_line = self._server_state:absolute_path(c.type_info.file), c.type_info.y
+         end
+         if owner_key or (decl_file and decl_line and decl_line > 0) then
+            item.data = {
+               uri = uri, version = doc.version, owner = owner_key, name = c.label,
+               file = decl_file, line = decl_line,
+            }
+         end
       end
+      item.textEdit = { range = edit_range, newText = item.insertText or c.label }
       table.insert(items, item)
+      ::continue::
    end
 
    setmetatable(items, json.empty_array_mt as metatable<{any}>)
    logger:debug("Sending %d back to client", #items)
    self._lsp_reader_writer:send_rpc(id, {
-      isIncomplete = false,
+      -- Typing another prefix can change the set of auto-import proposals.
+      isIncomplete = ctx.kind == "scope",
       items = items
    })
 end
 
--- Byte ranges [start, end) of the top-level parameters in a signature label
--- such as "name<T>(a: T, b: {string:T}): T".
-local function label_parameter_ranges(label: string): {{integer, integer}}
-   local ranges: {{integer, integer}} = {}
-   local open: integer
-   local angle = 0
-   for i = 1, #label do
-      local c = label:sub(i, i)
-      if c == "<" then angle = angle + 1
-      elseif c == ">" then angle = angle - 1
-      elseif c == "(" and angle == 0 then
-         open = i
-         break
-      end
-   end
-   if open == nil then
-      return ranges
-   end
-   local depth = 0
-   local start = open + 1
-   for i = open + 1, #label do
-      local c = label:sub(i, i)
-      if c == "(" or c == "{" or c == "<" then
-         depth = depth + 1
-      elseif c == ")" or c == "}" or c == ">" then
-         if depth == 0 then
-            if i > start then
-               table.insert(ranges, { start, i })
-            end
-            break
-         end
-         depth = depth - 1
-      elseif c == "," and depth == 0 then
-         table.insert(ranges, { start, i })
-         start = i + 1
-      end
-   end
-   -- trim surrounding spaces
-   for _, r in ipairs(ranges) do
-      while label:sub(r[1], r[1]) == " " and r[1] < r[2] do r[1] = r[1] + 1 end
-      while label:sub(r[2] - 1, r[2] - 1) == " " and r[2] > r[1] do r[2] = r[2] - 1 end
-   end
-   return ranges
+-- The documentation comment of a declaration on line `y` of `file` (the
+-- current document's when `file` is empty). An open buffer's text wins over
+-- the file on disk.
+function LanguageFeatureHandlers:_doc_at(doc: Document, file: string, y: integer): string
+   file = (file == nil or file == "") and doc.uri.path or self._server_state:absolute_path(file)
+   local open_doc = self._document_manager:get(Uri.uri_from_path(file))
+   local tokens = open_doc and open_doc:get_tokens() or doc:_tokens_of_file(file)
+   return tokens and semantic.doc_comment(tokens, y)
 end
 
 function LanguageFeatureHandlers:_on_signature_help(params: lsp.Method.Params, id: integer): nil
@@ -457,7 +481,7 @@ function LanguageFeatureHandlers:_on_signature_help(params: lsp.Method.Params, i
    if paren then
       local key = semantic.expression_key(tokens, ast_walk.token_index_at(tokens, paren.y, paren.x) - 1)
       if key then
-         type_info = doc:type_of_expression(key)
+         type_info = expression_type(doc, key, false)
          -- label `a.b:c(...)` for a name chain, else the last name
          local parts: {string} = {}
          for i = key.first, key.last do
@@ -485,7 +509,7 @@ function LanguageFeatureHandlers:_on_signature_help(params: lsp.Method.Params, i
       type_info = doc:resolve_preceded_type(node_info, lookup)
       callee_name = node_info.preceded_by
    end
-   if type_info == nil then
+   if type_info == nil or not is_callable(type_info) then
       self._lsp_reader_writer:send_rpc(id, nil)
       return
    end
@@ -499,31 +523,45 @@ function LanguageFeatureHandlers:_on_signature_help(params: lsp.Method.Params, i
       table.insert(candidates, type_info)
    end
 
-   local output: lsp_formatter.SignatureHelp = { signatures = {}, activeSignature = 0, activeParameter = 0 }
+   local offset_labels = self._server_state:client_capability(
+      "textDocument", "signatureHelp", "signatureInformation", "parameterInformation", "labelOffsetSupport")
+   local per_signature_active = self._server_state:client_capability(
+      "textDocument", "signatureHelp", "signatureInformation", "activeParameterSupport")
+   local formats = self._server_state:client_capability(
+      "textDocument", "signatureHelp", "signatureInformation", "documentationFormat") as {string}
+   local doc_format = "plaintext"
+   if formats and formats[1] == "markdown" then doc_format = "markdown" end
+   local output: lsp_formatter.SignatureHelp = { signatures = {}, activeSignature = 0 }
    for _, candidate in ipairs(candidates) do
       if candidate and candidate.str then
          local args = doc:get_function_args_string(candidate)
-         local label: string
-         if args ~= nil then
-            label = lsp_formatter.create_function_string(candidate.str, args, callee_name)
-         else
-            label = candidate.str
-         end
+         local label = lsp_formatter.create_function_string(candidate.str, args, callee_name, method_call)
          local parameters: {lsp_formatter.SignatureHelp.SignatureParameter} = {}
-         for _, r in ipairs(label_parameter_ranges(label)) do
-            table.insert(parameters, {
-               label = { position.byte_to_utf16(label, r[1] - 1), position.byte_to_utf16(label, r[2] - 1) },
-            })
+         for _, r in ipairs(lsp_formatter.label_parameter_ranges(label)) do
+            if offset_labels then
+               table.insert(parameters, {
+                  label = { position.byte_to_utf16(label, r[1] - 1), position.byte_to_utf16(label, r[2] - 1) },
+               })
+            else
+               table.insert(parameters, { label = label:sub(r[1], r[2] - 1) })
+            end
          end
-         -- a method called through ":" passes self implicitly
-         local active = active_arg
-         if method_call and args and args[1] == "self" then
-            active = active + 1
+         local active = #parameters > 0 and math.min(active_arg, #parameters - 1) or nil
+         if #output.signatures == 0 then
+            output.activeParameter = active
+         end
+         local documentation: lsp_formatter.Documentation
+         if candidate.y and candidate.y > 0 and candidate.file and candidate.file ~= "" then
+            local text = self:_doc_at(doc, candidate.file, candidate.y)
+            if text then
+               documentation = { kind = doc_format, value = text }
+            end
          end
          table.insert(output.signatures, {
             label = label,
             parameters = setmetatable(parameters, json.empty_array_mt as metatable<{lsp_formatter.SignatureHelp.SignatureParameter}>),
-            activeParameter = active,
+            documentation = documentation,
+            activeParameter = per_signature_active and active or nil,
          })
       end
    end
@@ -532,24 +570,7 @@ function LanguageFeatureHandlers:_on_signature_help(params: lsp.Method.Params, i
       self._lsp_reader_writer:send_rpc(id, nil)
       return
    end
-   output.activeParameter = output.signatures[1].activeParameter
    self._lsp_reader_writer:send_rpc(id, output as {string:any})
-end
-
--- The documentation comment of the declaration the identifier at the byte
--- position `pos` refers to, found with the same resolver as definition and
--- references. Declarations in files that are not open are read from disk.
--- A function declared on a module table (`function M.f`), for which the
--- resolver lists no declaration, is found at its function type's position,
--- which tl records at that statement.
--- The documentation comment of a declaration on line `y` of `file` (the
--- current document's when `file` is empty). An open buffer's text wins over
--- the file on disk.
-function LanguageFeatureHandlers:_doc_at(doc: Document, file: string, y: integer): string
-   file = (file == nil or file == "") and doc.uri.path or self._server_state:absolute_path(file)
-   local open_doc = self._document_manager:get(Uri.uri_from_path(file))
-   local tokens = open_doc and open_doc:get_tokens() or doc:_tokens_of_file(file)
-   return tokens and semantic.doc_comment(tokens, y)
 end
 
 -- The documentation comment of a record field or method, found through the
@@ -708,10 +729,11 @@ function LanguageFeatureHandlers:_on_completion_resolve(params: lsp.Method.Param
    if type(data) == "table" and type(data.uri) == "string" then
       local doc = self._document_manager:get(Uri.parse(data.uri as string))
       local text: string
-      if doc then
-         if type(data.owner) == "string" then
+      if doc and data.version == doc.version then
+         if type(data.owner) == "string" and type(data.name) == "string" then
             text = self:_field_doc(doc, data.owner as string, data.name as string)
-         elseif type(data.line) == "number" then
+         end
+         if text == nil and type(data.line) == "number" then
             text = self:_doc_at(doc, data.file as string, math.floor(data.line as number))
          end
       end

@@ -27,47 +27,61 @@ local lsp_formatter = { Documentation = {}, SignatureHelp = { SignatureParameter
 
 
 
-local function _split_not_in_parenthesis(str, start, finish)
-   local parens_count = 0
-   local i = start
-   local output = {}
-   local start_field = i
-   while i <= finish do
-      if str:sub(i, i) == "(" then
-         parens_count = parens_count + 1
+
+
+function lsp_formatter.label_parameter_ranges(label)
+   local ranges = {}
+   local open
+   local angle = 0
+   for i = 1, #label do
+      local c = label:sub(i, i)
+      if c == "<" then angle = angle + 1
+      elseif c == ">" then angle = angle - 1
+      elseif c == "(" and angle == 0 then
+         open = i
+         break
       end
-      if str:sub(i, i) == ")" then
-         parens_count = parens_count - 1
-      end
-      if str:sub(i, i) == "," and parens_count == 0 then
-         output[#output + 1] = str:sub(start_field, i)
-         start_field = i + 2
-      end
-      i = i + 1
    end
-   table.insert(output, str:sub(start_field, i))
-   return output
+   if open == nil then
+      return ranges
+   end
+   local depth = 0
+   local start = open + 1
+   for i = start, #label do
+      local c = label:sub(i, i)
+      if depth == 0 and (c == ")" or c == ",") then
+         local first, last = start, i
+         while first < last and label:sub(first, first):match("%s") do first = first + 1 end
+         while first < last and label:sub(last - 1, last - 1):match("%s") do last = last - 1 end
+         if first < last then table.insert(ranges, { first, last }) end
+         if c == ")" then break end
+         start = i + 1
+      elseif c == "(" or c == "{" or c == "<" then
+         depth = depth + 1
+      elseif c == ")" or c == "}" or c == ">" then
+         depth = depth - 1
+      end
+   end
+   return ranges
 end
 
-function lsp_formatter.create_function_string(type_string, arg_names, tk)
-   local _, _, types, args, returns = type_string:find("^function(.-)(%b())(.-)$")
-   if args == "()" then
-      return (tk or "function") .. types .. args .. returns
+function lsp_formatter.create_function_string(type_string, arg_names, tk, omit_receiver)
+   local types, args, returns = type_string:match("^function(.-)(%b())(.-)$")
+   if args == nil then
+      return type_string
    end
-   local output = {}
-   if tk then output[1] = tk else output[1] = "function" end
-   output[2] = types
-   output[3] = "("
-
-   for i, argument in ipairs(_split_not_in_parenthesis(args, 2, #args - 2)) do
-      output[#output + 1] = arg_names[i]
-      output[#output + 1] = ": "
-      output[#output + 1] = argument
-      output[#output + 1] = " "
+   local parameters = {}
+   for i, range in ipairs(lsp_formatter.label_parameter_ranges(args)) do
+      if not (omit_receiver and i == 1) then
+         local parameter = args:sub(range[1], range[2] - 1)
+         local name = arg_names and arg_names[i]
+         if name and name ~= "_" and name ~= "..." and parameter ~= name then
+            parameter = name .. ": " .. parameter
+         end
+         table.insert(parameters, parameter)
+      end
    end
-   output[#output] = ")"
-   output[#output + 1] = returns
-   return table.concat(output)
+   return (tk or "function") .. types .. "(" .. table.concat(parameters, ", ") .. ")" .. returns
 end
 
 

@@ -23,7 +23,7 @@ A language server for the [Teal language](https://github.com/teal-language/tl)
 * Document outline (`textDocument/documentSymbol`) and workspace symbol search (`workspace/symbol`)
 * Inlay hints (`textDocument/inlayHint`) showing inferred types of unannotated locals
 * Semantic highlighting (`textDocument/semanticTokens/full`) for parameter declarations and references, including captured parameters in nested functions
-* Unsaved edits to a module are visible to the files that `require` it
+* Unsaved edits to a module are visible to the files that `require` it; delayed save notifications preserve the live buffer
 
 ## Installation
 
@@ -149,6 +149,12 @@ Describe APIs implemented outside Teal (C modules, host applications embedding L
 luarocks make --tree=luarocks_tree   # build + install
 cyan build                           # type check and regenerate gen/
 tested -n 0 tests/                   # run the test suite (tested 0.3.x)
+```
+
+The standalone wire regression uses the installed server and only Python's standard library. It checks whole-name UTF-16 replacements, module resolution, full synchronization and both client capability modes.
+
+```sh
+python scripts/repro_completion.py teal-language-server
 ```
 
 Latency benchmark (see `docs/engineering/performance-baseline.md`):
