@@ -68,6 +68,7 @@ symbols.kind_to_lsp = {
 
 
 
+
 local function def_kind(def)
    if def == nil then
       return "TypeParameter"
@@ -116,8 +117,15 @@ local function type_members(tokens, def, parent)
    end
    if def.typename == "enum" and def.enumset then
       local names = {}
+
+
       for k in pairs(def.enumset) do
-         table.insert(names, k)
+         local token = def.value_positions and def.value_positions[k]
+         if not token or (token.f == def.f and token.y >= parent.y and token.y <= parent.yend and
+            (token.y ~= parent.y or token.x >= parent.x) and
+            (token.y ~= parent.yend or token.x <= parent.xend)) then
+            table.insert(names, k)
+         end
       end
       table.sort(names)
       for _, k in ipairs(names) do

@@ -112,4 +112,28 @@ return m
     error("missing unknown member diagnostic")
 end)
 
+enum_test("extended enums complete inherited values and navigate to the original declaration", function()
+    local prefix = 'local api = require("compass")\nlocal enum Way is api.Direction\n   "east"\nend\n'
+    local uri = open({ ["main.tl"] = prefix .. 'return Way.north', ["compass.tl"] = api })
+    local outline = request(uri, "documentSymbol", 0, 0).result
+    local way
+    for _, symbol in ipairs(outline) do
+        if symbol.name == "Way" then way = symbol end
+    end
+    assert(way and #way.children == 1 and way.children[1].name == "east")
+    local hover = client:get_hover(uri, 4, 12).result.contents.value
+    assert(hover:find("Northbound.", 1, true), hover)
+    local def = client:get_definition(uri, 4, 12).result
+    assert(def.uri:match("/compass.tl$") and def.range.start.line == 3 and def.range.start.character == 7)
+    local line = "return Way."
+    client:change_document(uri, prefix .. line, 2)
+    local result = client:get_completions_triggered(uri, 4, #line, ".").result
+    local names = {}
+    for _, item in ipairs(result.items) do
+        if item.kind == 20 then names[#names + 1] = item.label end
+    end
+    table.sort(names)
+    assert(table.concat(names, " ") == "east north south", table.concat(names, " "))
+end)
+
 return tested

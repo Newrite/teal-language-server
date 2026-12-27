@@ -34,6 +34,11 @@ definition, references and semantic tokens use the enum declaration even
 through an alias or import. String literals do not count as symbol uses.
 Rename is disabled because changing the member changes its serialized value.
 
+With the Newrite compiler that supports `enum Wide is Base`, completion
+includes inherited values. Hover and go to definition use the declaring
+enum's documentation and source. The document outline lists only the
+members declared in that enum.
+
 ## Features
 
 * Diagnostics (`textDocument/publishDiagnostics`): compiler errors and warnings plus lint rules, with rule codes, configurable severities and suppression comments (see [Configuration](#configuration))

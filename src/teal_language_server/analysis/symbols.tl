@@ -59,6 +59,7 @@ symbols.kind_to_lsp = {
 -- the parts of tl's (internal) Type objects used here
 local record TypeObj
    typename: string
+   f: string
    y: integer
    x: integer
    def: TypeObj
@@ -116,8 +117,15 @@ local function type_members(tokens: {tl.Token}, def: TypeObj, parent: symbols.Sy
    end
    if def.typename == "enum" and def.enumset then
       local names: {string} = {}
+      -- Inherited codes are completion candidates. Only the declaring
+      -- enum owns their symbols and source ranges in the document outline.
       for k in pairs(def.enumset) do
-         table.insert(names, k)
+         local token = def.value_positions and def.value_positions[k]
+         if not token or (token.f == def.f and token.y >= parent.y and token.y <= parent.yend
+            and (token.y ~= parent.y or token.x >= parent.x)
+            and (token.y ~= parent.yend or token.x <= parent.xend)) then
+            table.insert(names, k)
+         end
       end
       table.sort(names)
       for _, k in ipairs(names) do
