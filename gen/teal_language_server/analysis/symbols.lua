@@ -239,7 +239,11 @@ function symbols.document_symbols(tokens, ast)
             local replaced = false
             for i, c in ipairs(parent.children) do
                if c.name == s.name and (c.kind == "Method" or c.kind == "Field") then
-                  s.declaration = c
+
+
+                  if c.sel_y ~= s.sel_y or c.sel_x ~= s.sel_x then
+                     s.declaration = c
+                  end
                   parent.children[i] = s
                   replaced = true
                   break
