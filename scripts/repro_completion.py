@@ -96,7 +96,7 @@ def test(command, root, snippets):
     main = root / "main.tl"
     main.write_text("", encoding="utf-8")
     (root / "tlconfig.lua").write_text('return { include_dir = { "types", "features" } }\n', encoding="utf-8")
-    for directory in ("types", "features", "features/ui/button"):
+    for directory in ("types", "features", "features/ui/button", "features/ui/panel"):
         (root / directory).mkdir(exist_ok=True, parents=True)
     (root / "types/painter.d.tl").write_text(
         "local record Painter\n"
@@ -108,6 +108,7 @@ def test(command, root, snippets):
     (root / "features/painter.tl").write_text("return { other = 1 }\n", encoding="utf-8")
     (root / "features/ui/button.d.tl").write_text("return { value = 2 }\n", encoding="utf-8")
     (root / "features/ui/button/init.tl").write_text("return { old = 1 }\n", encoding="utf-8")
+    (root / "features/ui/panel/init.d.tl").write_text("return { value = 3 }\n", encoding="utf-8")
     (root / "types/math.d.tl").write_text("return { competing = 1 }\n", encoding="utf-8")
     (root / "types/other.tl").write_text("return { value = 1 }\n", encoding="utf-8")
 
@@ -144,6 +145,10 @@ def test(command, root, snippets):
         _, result = request('local m = require("ui/b|utton")')
         item = selected(result, "ui.button")
         assert Path(item["data"]["modulePath"]) == root / "features/ui/button.d.tl", item
+        source, result = request("local m = require('ui/pa|nel')")
+        item = selected(result, "ui.panel")
+        assert Path(item["data"]["modulePath"]) == root / "features/ui/panel/init.d.tl", item
+        assert apply(source, [item["textEdit"]]) == "local m = require('ui.panel')", item
         _, result = request('-- require("pa|inter")')
         assert result is None, result
         _, result = request('local x = obj.require("pa|inter")')
