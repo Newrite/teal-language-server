@@ -422,6 +422,13 @@ function completion.context(tokens: {tl.Token}, cy: integer, cx: integer, syntax
    end
 
    local idx = token_before(tokens, cy, cx)
+   local t = tokens[idx]
+   -- Teal lexes an unclosed long bracket as one error token through EOF.
+   -- The syntax tree can lose the comment/string node during error recovery.
+   if t and t.kind == "$ERR$" and (t.tk:match("^%[=*%[") or t.tk:match("^%-%-%[=*%[")) then
+      ctx.kind = "none"
+      return ctx
+   end
    if literal_context(tokens, idx, cy, cx, ctx) then
       if ctx.kind ~= "require" then
          ctx.kind = ctx.literal_source and "literal" or "none"
@@ -432,7 +439,6 @@ function completion.context(tokens: {tl.Token}, cy: integer, cx: integer, syntax
       ctx.kind = "none"
       return ctx
    end
-   local t = tokens[idx]
    local at_cursor = tokens[idx + 1]
    if at_cursor and at_cursor.y == cy and at_cursor.x == cx and is_word(at_cursor) then
       ctx.prefix_xend = token_end_x(at_cursor)

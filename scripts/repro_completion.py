@@ -151,6 +151,15 @@ def test(command, root, snippets):
         assert apply(source, [item["textEdit"]]) == "local m = require('ui.panel')", item
         _, result = request('-- require("pa|inter")')
         assert result is None, result
+        for unfinished in ("--[[\nmath.sq|", "--[=[\nmath.sq|",
+                           "local s = [==[\nmath.sq|", 'local s = "math.sq|'):
+            _, result = request(unfinished)
+            assert result is None or not result["items"], unfinished
+        for expression in ("--[=[\nmath.sq\n]=]\nlocal x = math.sq|",
+                           'local s = [==[\nmath.sq\n]==]\nlocal x = 1 - math.sq|',
+                           'local x = 1 - math.sq|'):
+            _, result = request(expression)
+            assert selected(result, "sqrt"), expression
         _, result = request('local x = obj.require("pa|inter")')
         assert result is None or not result["items"], result
         _, result = request("local m = |")
