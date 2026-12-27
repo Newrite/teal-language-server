@@ -58,19 +58,37 @@ tested.test("type report growth from repeated edits is bounded by an env rebuild
     client:wait_for_notification("textDocument/publishDiagnostics")
     local before = stats()
 
-    -- each edit + hover forces a re-check, which adds entries to the type report
-    for v = 2, 41 do
-        client:change_document(uri, text .. "-- edit " .. v, v)
-        client:get_hover(uri, 12, 6)
+    local function edit(first, last)
+        for v = first, last do
+            -- Each hover re-checks its edit and adds entries to the report.
+            client:change_document(uri, text .. "-- edit " .. v, v)
+            client:get_hover(uri, 12, 6)
+        end
     end
 
-    local after
-    for _ = 1, 30 do
-        after = stats()
-        if after.envRebuilds >= 1 then break end
-        sleep_ms(100)
+    local function await_bounded_rebuild(previous_rebuilds)
+        local result
+        for _ = 1, 30 do
+            result = stats()
+            if result.envRebuilds > previous_rebuilds
+                and result.typeCount - result.typeBaseline <= 30
+                and result.loadedOrder < before.loadedOrder + 10 then
+                return result, true
+            end
+            sleep_ms(100)
+        end
+        return result, false
     end
-    tested.assert({ given = "edits past type_report_limit", should = "trigger an env rebuild", expected = true, actual = after.envRebuilds >= 1 })
+
+    -- Complete an earlier rebuild before driving the rest of the same
+    -- workload. Its count must not satisfy the final growth check.
+    edit(2, 18)
+    local earlier, completed = await_bounded_rebuild(before.envRebuilds)
+    assert(completed, "the first group of edits did not complete a bounded rebuild")
+    edit(19, 41)
+
+    local after = await_bounded_rebuild(earlier.envRebuilds)
+    tested.assert({ given = "edits past type_report_limit", should = "trigger another env rebuild", expected = true, actual = after.envRebuilds > earlier.envRebuilds })
     tested.assert({ given = "after the rebuild", should = "keep growth within the limit", expected = true, actual = after.typeCount - after.typeBaseline <= 30 })
     tested.assert({ given = "after the rebuild", should = "reset loaded_order", expected = true, actual = after.loadedOrder < before.loadedOrder + 10 })
 
