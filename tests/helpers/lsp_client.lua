@@ -91,7 +91,7 @@ function LspClient.new(server_binary, server_args)
         table.insert(spawn_env, "LUA_PATH=" ..
             venv_share .. "\\?.lua;" ..
             venv_share .. "\\?\\init.lua;" ..
-            ".\\?.lua")
+            ".\\?.lua;.\\?\\init.lua")
         table.insert(spawn_env, "LUA_CPATH=" ..
             venv_lib .. "\\?.dll;" ..
             venv_lib .. "\\loadall.dll;" ..

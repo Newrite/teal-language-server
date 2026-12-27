@@ -37,6 +37,8 @@ local record completion
       "declaration"
       -- inside a string literal whose expected type is known: enum values
       "literal"
+      -- inside the first argument of a bare require call
+      "require"
       -- comment, string, number: nothing
       "none"
    end
@@ -65,6 +67,8 @@ local record completion
       -- start of the identifier being completed
       prefix_y: integer
       prefix_x: integer
+      -- exclusive byte column at the end of the identifier
+      prefix_xend: integer
       -- member access
       op: string
       receiver: semantic.ExprKey
@@ -72,6 +76,7 @@ local record completion
       in_type: boolean
       -- the text after the completed word starts with "("
       followed_by_call: boolean
+      followed_by_assignment: boolean
       -- constructor: the "{" token, and the keys already written
       table_open: tl.Token
       present_keys: {string:boolean}
@@ -107,6 +112,7 @@ local record completion
       colon_call: boolean
       -- auto_import: the module name to require
       module: string
+      module_path: string
    end
 
    record ModuleRef
@@ -339,7 +345,7 @@ local function literal_context(tokens: {tl.Token}, idx: integer, cy: integer, cx
    end
    local quote = t.tk:sub(1, 1)
    -- the first line of the token only (an unterminated string runs to EOF)
-   local first_line = t.tk:match("^[^\n]*")
+   local first_line = t.tk:match("^[^\r\n]*")
    local closed = t.kind == "string" and #first_line >= 2 and first_line:sub(-1) == quote
    local content_xend = closed and (t.x + #first_line - 1) or (t.x + #first_line)
    if cx <= t.x or cx > content_xend then
@@ -351,6 +357,13 @@ local function literal_context(tokens: {tl.Token}, idx: integer, cy: integer, cx
 
    local before = tokens[idx - 1]
    if before == nil then
+      return true
+   end
+   local require_idx = before.tk == "(" and idx - 2 or idx - 1
+   local callee, qualifier = tokens[require_idx], tokens[require_idx - 1]
+   if callee and callee.tk == "require" and callee.kind == "identifier"
+      and not (qualifier and (qualifier.tk == "." or qualifier.tk == ":")) then
+      ctx.kind = "require"
       return true
    end
    if before.tk == "(" or before.tk == "," then
@@ -400,27 +413,42 @@ end
 -- character after the cursor; `syntax` is the tree-sitter hint for that spot;
 -- `line_after` is the rest of the line after the cursor.
 function completion.context(tokens: {tl.Token}, cy: integer, cx: integer, syntax: completion.SyntaxHint, line_after: string): completion.Context
-   local ctx: completion.Context = { kind = "scope", prefix = "", prefix_y = cy, prefix_x = cx }
+   local ctx: completion.Context = {
+      kind = "scope", prefix = "", prefix_y = cy, prefix_x = cx, prefix_xend = cx,
+   }
    if syntax == "comment" or syntax == "name" then
       ctx.kind = "none"
       return ctx
    end
 
    local idx = token_before(tokens, cy, cx)
+   local t = tokens[idx]
+   -- Teal lexes an unclosed long bracket as one error token through EOF.
+   -- The syntax tree can lose the comment/string node during error recovery.
+   if t and t.kind == "$ERR$" and (t.tk:match("^%[=*%[") or t.tk:match("^%-%-%[=*%[")) then
+      ctx.kind = "none"
+      return ctx
+   end
    if literal_context(tokens, idx, cy, cx, ctx) then
-      ctx.kind = ctx.literal_source and "literal" or "none"
+      if ctx.kind ~= "require" then
+         ctx.kind = ctx.literal_source and "literal" or "none"
+      end
       return ctx
    end
    if syntax == "string" then
       ctx.kind = "none"
       return ctx
    end
-   local t = tokens[idx]
+   local at_cursor = tokens[idx + 1]
+   if at_cursor and at_cursor.y == cy and at_cursor.x == cx and is_word(at_cursor) then
+      ctx.prefix_xend = token_end_x(at_cursor)
+   end
    if t and t.y == cy and token_end_x(t) >= cx then
       -- the cursor is inside or at the end of token t
       if is_word(t) then
          ctx.prefix = t.tk:sub(1, cx - t.x)
          ctx.prefix_y, ctx.prefix_x = t.y, t.x
+         ctx.prefix_xend = token_end_x(t)
          idx = idx - 1
       elseif t.kind == "number" or t.kind == "integer" or t.kind == "string" or t.kind == "$ERR$" then
          ctx.kind = "none"
@@ -430,6 +458,7 @@ function completion.context(tokens: {tl.Token}, cy: integer, cx: integer, syntax
 
    local rest = (line_after or ""):gsub("^[%w_]*", "")
    ctx.followed_by_call = rest:match("^%s*%(") ~= nil
+   ctx.followed_by_assignment = rest:match("^%s*=") ~= nil and rest:match("^%s*==") == nil
 
    local before = tokens[idx]
    if before and (before.tk == "." or before.tk == ":") then
@@ -772,6 +801,18 @@ function completion.required_modules(tokens: {tl.Token}): {string:boolean}
    return out
 end
 
+-- Introducing a local at the top of a file can change an existing use even
+-- when the name is free at the cursor. Reserve other uses conservatively;
+-- lexer tokens avoid false positives from comments and quoted text.
+function completion.reserve_other_names(tokens: {tl.Token}, ctx: completion.Context, names: {string:boolean})
+   for i, t in ipairs(tokens) do
+      if t.kind == "identifier" and not (t.y == ctx.prefix_y and t.x == ctx.prefix_x)
+         and not (tokens[i - 1] and tokens[i - 1].tk == ".") then
+         names[t.tk] = true
+      end
+   end
+end
+
 -- The local name an auto-import binds a module to: its last component
 -- (`util.strings` -> `strings`), or nil if that is not an identifier.
 function completion.import_name(module: string): string
@@ -793,13 +834,21 @@ function completion.auto_import_candidates(modules: {completion.ModuleRef}, curr
       return out
    end
    local first = prefix:sub(1, 1):lower()
-   local seen: {string:boolean} = {}
+   local eligible: {completion.Candidate} = {}
+   local counts: {string:integer} = {}
    for _, m in ipairs(modules) do
       local name = completion.import_name(m.name)
-      if name and m.path ~= current_path and not required[m.name] and not visible[name] and not seen[name]
+      if name and m.path ~= current_path and not required[m.name] and not visible[name]
          and name:sub(1, 1):lower() == first then
-         seen[name] = true
-         table.insert(out, { label = name, kind = "auto_import", module = m.name, tier = completion.tiers.auto_import })
+         counts[name] = (counts[name] or 0) + 1
+         table.insert(eligible, {
+            label = name, kind = "auto_import", module = m.name, module_path = m.path, tier = completion.tiers.auto_import,
+         })
+      end
+   end
+   for _, candidate in ipairs(eligible) do
+      if counts[candidate.label] == 1 then
+         table.insert(out, candidate)
       end
    end
    return out
@@ -816,10 +865,12 @@ function completion.import_insertion_line(tokens: {tl.Token}): integer
       and tokens[i + 2] and tokens[i + 2].tk == "=" and tokens[i + 3] and tokens[i + 3].tk == "require" do
       -- skip `require(...)` / `require "..."`, plus a trailing `.field` chain
       local j = i + 4
-      if tokens[j] and tokens[j].tk == "(" then
-         while tokens[j] and tokens[j].tk ~= ")" do j = j + 1 end
-         j = j + 1
-      else
+      local parens = tokens[j] and tokens[j].tk == "("
+      if parens then j = j + 1 end
+      if not tokens[j] or tokens[j].kind ~= "string" then break end
+      j = j + 1
+      if parens then
+         if not tokens[j] or tokens[j].tk ~= ")" then break end
          j = j + 1
       end
       while tokens[j] and tokens[j].tk == "." and tokens[j + 1] and tokens[j + 1].kind == "identifier" do

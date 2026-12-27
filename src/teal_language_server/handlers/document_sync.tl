@@ -54,9 +54,8 @@ function DocumentSyncHandlers:_on_did_save(params: lsp.Method.Params): nil
       return
    end
 
-   doc:update_text(params.text as string, td.version)
-   -- Don't bother calling process_and_publish_results here because this
-   -- will happen anyway after the full env update
+   -- didChange owns the current buffer. The bytes written to disk by a save
+   -- can be older when the client accepted another edit during the write.
 
    logger:debug("detected document file saved - enqueuing full env update")
    self._env_updater:schedule_env_update(doc.uri.path)
@@ -70,8 +69,7 @@ function DocumentSyncHandlers:_on_did_change(params: lsp.Method.Params): nil
       return
    end
    local changes <const> = params.contentChanges as {lsp.TextDocumentContentChangeEvent}
-   if changes and changes[1] and changes[1].text then
-      doc:update_text(changes[1].text as string, td.version)
+   if changes and changes[1] and changes[1].text and doc:update_text(changes[1].text as string, td.version) then
       self._env_updater:schedule_analysis(doc)
    end
 end

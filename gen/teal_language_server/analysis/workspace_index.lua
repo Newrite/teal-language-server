@@ -64,6 +64,8 @@ local workspace_index = { Entry = {}, Index = {}, Module = {}, Match = {} }
 
 
 
+
+
 local function is_teal_file(name)
    return name:sub(-3) == ".tl"
 end
@@ -111,7 +113,7 @@ function workspace_index.new(root, module_roots, skip_dirs)
       table.insert(roots, (r:gsub("^%./", ""):gsub("/$", "")))
    end
    table.insert(roots, "")
-   return { root = root, module_roots = roots, skip = skip, entries = {} }
+   return { root = root, module_roots = roots, skip = skip, entries = {}, module_paths = {} }
 end
 
 local function parse_file(path, text)
@@ -226,39 +228,52 @@ end
 
 
 
+function workspace_index.modules(index, normalize, env)
+   uv.update_time()
+   local now = uv.now()
+   if index.modules_refreshed_at and now - index.modules_refreshed_at < 2000 then
+      return index.module_paths
+   end
 
-function workspace_index.modules(index)
-   local by_name = {}
-   for path in pairs(index.entries) do
+   local paths = {}
+   scan(index.root, index.skip, paths)
+   local names = {}
+   local indexed = {}
+   for _, path in ipairs(paths) do
+      indexed[path] = true
       for _, r in ipairs(index.module_roots) do
          local base = r == "" and index.root or (index.root .. "/" .. r)
          if path:sub(1, #base + 1) == base .. "/" then
-            local rel = path:sub(#base + 2)
-            rel = rel:gsub("%.d%.tl$", ""):gsub("%.tl$", ""):gsub("/init$", "")
+            local rel = path:sub(#base + 2):gsub("%.d%.tl$", ""):gsub("%.tl$", "")
             if not rel:find("%.") then
-               local name = rel:gsub("/", ".")
-
-               if by_name[name] == nil or path < by_name[name] then
-                  by_name[name] = path
+               names[rel:gsub("/", ".")] = true
+               if rel:sub(-5) == "/init" then
+                  names[rel:sub(1, -6):gsub("/", ".")] = true
                end
             end
             break
          end
       end
    end
+
    local out = {}
-   for name, path in pairs(by_name) do
-      table.insert(out, { name = name, path = path })
+   for name in pairs(names) do
+      local path
+      local handle
+      if env.modules[name] then
+         path = env.module_filenames[name]
+      else
+         path, handle = tl.search_module(name, true)
+         if handle then handle:close() end
+      end
+      path = normalize(path)
+      if path and indexed[path] then
+         table.insert(out, { name = name, path = path })
+      end
    end
    table.sort(out, function(a, b) return a.name < b.name end)
-   return out
-end
-
-function workspace_index.module_names(index)
-   local out = {}
-   for _, m in ipairs(workspace_index.modules(index)) do
-      table.insert(out, m.name)
-   end
+   index.module_paths = out
+   index.modules_refreshed_at = now
    return out
 end
 

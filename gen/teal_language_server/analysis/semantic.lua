@@ -256,19 +256,22 @@ function semantic.enclosing_call(tokens, y, x)
       elseif tk == "(" then
          if depth == 0 then
             local prev = tokens[idx - 1]
-            local before_prev = tokens[idx - 2]
             local callable = prev ~= nil and (prev.kind == "identifier" or prev.tk == ")" or prev.tk == "]" or prev.tk == "self")
-
-            if callable and before_prev and before_prev.tk == "function" then
-               return nil, 0, false
-            end
             if callable then
+               local key = semantic.expression_key(tokens, idx - 1)
+               local before_callee = key and tokens[key.first - 1]
+               if before_callee and before_callee.tk == "function" then
+                  return nil, 0, false
+               end
+               local before_prev = tokens[idx - 2]
                local method = before_prev ~= nil and before_prev.tk == ":"
                return t, commas, method
             end
-            return nil, 0, false
+
+            commas = 0
+         else
+            depth = depth - 1
          end
-         depth = depth - 1
       elseif tk == "," and depth == 0 then
          commas = commas + 1
       elseif depth == 0 and (tk == "local" or tk == "function" or tk == "end" or tk == "then" or tk == "do" or tk == "return") then

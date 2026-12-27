@@ -10,7 +10,7 @@ local record lsp_formatter
 
    record SignatureHelp
       record SignatureParameter
-         label: {integer, integer}
+         label: {integer, integer} | string
          documentation: Documentation
       end
 
@@ -27,47 +27,61 @@ local record lsp_formatter
    end
 end
 
-local function _split_not_in_parenthesis(str: string, start: integer, finish: integer): {string}
-    local parens_count = 0
-    local i = start
-    local output = {}
-    local start_field = i
-    while i <= finish do
-        if str:sub(i, i) == "(" then
-            parens_count = parens_count + 1
-        end
-        if str:sub(i, i) == ")" then
-            parens_count = parens_count - 1
-        end
-        if str:sub(i, i) == "," and parens_count == 0 then
-            output[#output + 1] = str:sub(start_field, i)
-            start_field = i + 2
-        end
-        i = i + 1
-    end
-    table.insert(output, str:sub(start_field, i))
-    return output
+-- Byte ranges [start, end) of the top-level parameters. Type arguments,
+-- tables and function-typed parameters can each contain commas of their own.
+function lsp_formatter.label_parameter_ranges(label: string): {{integer, integer}}
+   local ranges: {{integer, integer}} = {}
+   local open: integer
+   local angle = 0
+   for i = 1, #label do
+      local c = label:sub(i, i)
+      if c == "<" then angle = angle + 1
+      elseif c == ">" then angle = angle - 1
+      elseif c == "(" and angle == 0 then
+         open = i
+         break
+      end
+   end
+   if open == nil then
+      return ranges
+   end
+   local depth = 0
+   local start = open + 1
+   for i = start, #label do
+      local c = label:sub(i, i)
+      if depth == 0 and (c == ")" or c == ",") then
+         local first, last = start, i
+         while first < last and label:sub(first, first):match("%s") do first = first + 1 end
+         while first < last and label:sub(last - 1, last - 1):match("%s") do last = last - 1 end
+         if first < last then table.insert(ranges, { first, last }) end
+         if c == ")" then break end
+         start = i + 1
+      elseif c == "(" or c == "{" or c == "<" then
+         depth = depth + 1
+      elseif c == ")" or c == "}" or c == ">" then
+         depth = depth - 1
+      end
+   end
+   return ranges
 end
 
-function lsp_formatter.create_function_string(type_string: string, arg_names: {string}, tk?: string): string
-   local _, _, types, args, returns = type_string:find("^function(.-)(%b())(.-)$") as (integer, integer, string, string, string)
-   if args == "()" then
-      return (tk or "function") .. types .. args .. returns
+function lsp_formatter.create_function_string(type_string: string, arg_names: {string}, tk?: string, omit_receiver?: boolean): string
+   local types, args, returns = type_string:match("^function(.-)(%b())(.-)$")
+   if args == nil then
+      return type_string
    end
-   local output: {string} = {}
-   if tk then output[1] = tk else output[1] = "function" end
-   output[2] = types
-   output[3] = "("
-
-   for i, argument in ipairs(_split_not_in_parenthesis(args, 2, #args-2)) do
-      output[#output+1] = arg_names[i]
-      output[#output+1] = ": "
-      output[#output+1] = argument
-      output[#output+1] = " "
+   local parameters: {string} = {}
+   for i, range in ipairs(lsp_formatter.label_parameter_ranges(args)) do
+      if not (omit_receiver and i == 1) then
+         local parameter = args:sub(range[1], range[2] - 1)
+         local name = arg_names and arg_names[i]
+         if name and name ~= "_" and name ~= "..." and parameter ~= name then
+            parameter = name .. ": " .. parameter
+         end
+         table.insert(parameters, parameter)
+      end
    end
-   output[#output] = ")"
-   output[#output+1] = returns
-   return table.concat(output)
+   return (tk or "function") .. types .. "(" .. table.concat(parameters, ", ") .. ")" .. returns
 end
 
 local record StringBuilder

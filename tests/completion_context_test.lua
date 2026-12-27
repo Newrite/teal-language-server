@@ -60,6 +60,10 @@ tested.test("completion context: member access, annotations and declarations", f
         -- a literal: its expected type (string here) decides, see the enum tests
         { "local s = 'abc|'", "literal", nil, "string" },
         { "-- comment |", "none", nil, "comment" },
+        { "--[[\nmath.sq|", "none" },
+        { "--[=[\nmath.sq|", "none" },
+        { "local s = [==[\nmath.sq|", "none" },
+        { "local s = [==[\nmath.sq\n]==]\nlocal x = 1 - math.sq|", "member", "." },
         { "  name|: string", "none", nil, "name" },
         { "local v = ab|", "scope" },
         { "print(|)", "scope" },

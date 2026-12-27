@@ -122,6 +122,12 @@ local completion = { Context = {}, Candidate = {}, ModuleRef = {} }
 
 
 
+
+
+
+
+
+
 completion.tiers = {
    constructor_field = 9,
    local_value = 10,
@@ -339,7 +345,7 @@ local function literal_context(tokens, idx, cy, cx, ctx)
    end
    local quote = t.tk:sub(1, 1)
 
-   local first_line = t.tk:match("^[^\n]*")
+   local first_line = t.tk:match("^[^\r\n]*")
    local closed = t.kind == "string" and #first_line >= 2 and first_line:sub(-1) == quote
    local content_xend = closed and (t.x + #first_line - 1) or (t.x + #first_line)
    if cx <= t.x or cx > content_xend then
@@ -351,6 +357,13 @@ local function literal_context(tokens, idx, cy, cx, ctx)
 
    local before = tokens[idx - 1]
    if before == nil then
+      return true
+   end
+   local require_idx = before.tk == "(" and idx - 2 or idx - 1
+   local callee, qualifier = tokens[require_idx], tokens[require_idx - 1]
+   if callee and callee.tk == "require" and callee.kind == "identifier" and
+      not (qualifier and (qualifier.tk == "." or qualifier.tk == ":")) then
+      ctx.kind = "require"
       return true
    end
    if before.tk == "(" or before.tk == "," then
@@ -400,27 +413,42 @@ end
 
 
 function completion.context(tokens, cy, cx, syntax, line_after)
-   local ctx = { kind = "scope", prefix = "", prefix_y = cy, prefix_x = cx }
+   local ctx = {
+      kind = "scope", prefix = "", prefix_y = cy, prefix_x = cx, prefix_xend = cx,
+   }
    if syntax == "comment" or syntax == "name" then
       ctx.kind = "none"
       return ctx
    end
 
    local idx = token_before(tokens, cy, cx)
+   local t = tokens[idx]
+
+
+   if t and t.kind == "$ERR$" and (t.tk:match("^%[=*%[") or t.tk:match("^%-%-%[=*%[")) then
+      ctx.kind = "none"
+      return ctx
+   end
    if literal_context(tokens, idx, cy, cx, ctx) then
-      ctx.kind = ctx.literal_source and "literal" or "none"
+      if ctx.kind ~= "require" then
+         ctx.kind = ctx.literal_source and "literal" or "none"
+      end
       return ctx
    end
    if syntax == "string" then
       ctx.kind = "none"
       return ctx
    end
-   local t = tokens[idx]
+   local at_cursor = tokens[idx + 1]
+   if at_cursor and at_cursor.y == cy and at_cursor.x == cx and is_word(at_cursor) then
+      ctx.prefix_xend = token_end_x(at_cursor)
+   end
    if t and t.y == cy and token_end_x(t) >= cx then
 
       if is_word(t) then
          ctx.prefix = t.tk:sub(1, cx - t.x)
          ctx.prefix_y, ctx.prefix_x = t.y, t.x
+         ctx.prefix_xend = token_end_x(t)
          idx = idx - 1
       elseif t.kind == "number" or t.kind == "integer" or t.kind == "string" or t.kind == "$ERR$" then
          ctx.kind = "none"
@@ -430,6 +458,7 @@ function completion.context(tokens, cy, cx, syntax, line_after)
 
    local rest = (line_after or ""):gsub("^[%w_]*", "")
    ctx.followed_by_call = rest:match("^%s*%(") ~= nil
+   ctx.followed_by_assignment = rest:match("^%s*=") ~= nil and rest:match("^%s*==") == nil
 
    local before = tokens[idx]
    if before and (before.tk == "." or before.tk == ":") then
@@ -774,6 +803,18 @@ end
 
 
 
+
+function completion.reserve_other_names(tokens, ctx, names)
+   for i, t in ipairs(tokens) do
+      if t.kind == "identifier" and not (t.y == ctx.prefix_y and t.x == ctx.prefix_x) and
+         not (tokens[i - 1] and tokens[i - 1].tk == ".") then
+         names[t.tk] = true
+      end
+   end
+end
+
+
+
 function completion.import_name(module)
    local last = module:match("([^%.]+)$")
    if last and last:match("^[%a_][%w_]*$") and not completion_keywords_set[last] then
@@ -793,13 +834,21 @@ function completion.auto_import_candidates(modules, current_path, required, visi
       return out
    end
    local first = prefix:sub(1, 1):lower()
-   local seen = {}
+   local eligible = {}
+   local counts = {}
    for _, m in ipairs(modules) do
       local name = completion.import_name(m.name)
-      if name and m.path ~= current_path and not required[m.name] and not visible[name] and not seen[name] and
+      if name and m.path ~= current_path and not required[m.name] and not visible[name] and
          name:sub(1, 1):lower() == first then
-         seen[name] = true
-         table.insert(out, { label = name, kind = "auto_import", module = m.name, tier = completion.tiers.auto_import })
+         counts[name] = (counts[name] or 0) + 1
+         table.insert(eligible, {
+            label = name, kind = "auto_import", module = m.name, module_path = m.path, tier = completion.tiers.auto_import,
+         })
+      end
+   end
+   for _, candidate in ipairs(eligible) do
+      if counts[candidate.label] == 1 then
+         table.insert(out, candidate)
       end
    end
    return out
@@ -816,10 +865,12 @@ function completion.import_insertion_line(tokens)
       tokens[i + 2] and tokens[i + 2].tk == "=" and tokens[i + 3] and tokens[i + 3].tk == "require" do
 
       local j = i + 4
-      if tokens[j] and tokens[j].tk == "(" then
-         while tokens[j] and tokens[j].tk ~= ")" do j = j + 1 end
-         j = j + 1
-      else
+      local parens = tokens[j] and tokens[j].tk == "("
+      if parens then j = j + 1 end
+      if not tokens[j] or tokens[j].kind ~= "string" then break end
+      j = j + 1
+      if parens then
+         if not tokens[j] or tokens[j].tk ~= ")" then break end
          j = j + 1
       end
       while tokens[j] and tokens[j].tk == "." and tokens[j + 1] and tokens[j + 1].kind == "identifier" do

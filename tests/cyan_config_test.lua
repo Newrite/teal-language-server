@@ -9,7 +9,13 @@ tested.test("Cyan command hooks and prune exclusions preserve project settings",
         scripts = { build = { pre = "prepare.lua", post = { "copy.lua", "report.lua" } } },
         dont_prune = { "dist/scenarios/lib/**/*" },
     }
-    ServerState:_validate_config(config)
+    local ok = pcall(ServerState._validate_config, ServerState, config)
+    tested.assert({
+        given = "Cyan build hooks and prune exclusions",
+        should = "pass validation",
+        expected = true,
+        actual = ok,
+    })
 end)
 
 tested.test("invalid Cyan values identify the offending key", function()
@@ -32,3 +38,5 @@ tested.test("invalid Cyan values identify the offending key", function()
         })
     end
 end)
+
+return tested

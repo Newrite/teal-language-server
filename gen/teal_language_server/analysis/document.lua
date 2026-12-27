@@ -380,20 +380,20 @@ end
 
 function Document:update_text(text, version)
    logger:debug("document update_text called (version %s)", version)
-
-   if not version or not self._version or self._version < version then
+   if version and self._version and version <= self._version then
+      return false
+   end
+   if version then
+      self._version = version
+   end
+   if self._content ~= text then
       self:clear_cache()
-
       self._content = text
       self._content_lines = nil
-      if version then
-         self._version = version
-      end
+      self._tree = teal_parser:parse_string(text)
+      self._tree_cursor = self._tree:root():create_cursor()
    end
-
-
-   self._tree = teal_parser:parse_string(self._content)
-   self._tree_cursor = self._tree:root():create_cursor()
+   return true
 end
 
 function Document:_publish_diagnostics(diagnostics, version)

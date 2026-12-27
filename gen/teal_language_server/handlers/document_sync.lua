@@ -54,7 +54,6 @@ function DocumentSyncHandlers:_on_did_save(params)
       return
    end
 
-   doc:update_text(params.text, td.version)
 
 
 
@@ -70,8 +69,7 @@ function DocumentSyncHandlers:_on_did_change(params)
       return
    end
    local changes = params.contentChanges
-   if changes and changes[1] and changes[1].text then
-      doc:update_text(changes[1].text, td.version)
+   if changes and changes[1] and changes[1].text and doc:update_text(changes[1].text, td.version) then
       self._env_updater:schedule_analysis(doc)
    end
 end
